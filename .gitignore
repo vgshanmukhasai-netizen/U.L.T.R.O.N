@@ -1,0 +1,10 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+*.pyo
+logs/*.log
+data/*.db
+data/vector_store/
+.pytest_cache/
+ui/node_modules/
