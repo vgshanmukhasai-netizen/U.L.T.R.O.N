@@ -141,13 +141,11 @@ def test_native_ios_project_structure_syntax_and_features() -> None:
         ios_root / "UltronIOS" / "Models" / "UltronModels.swift",
         ios_root / "UltronIOS" / "Services" / "InstantDatasetEngine.swift",
         ios_root / "UltronIOS" / "Services" / "LiveActivityManager.swift",
-        ios_root / "UltronIOS" / "Services" / "BackdropStorage.swift",
         ios_root / "UltronIOS" / "Services" / "UltronClient.swift",
         ios_root / "UltronIOS" / "Services" / "VoiceAssistantManager.swift",
         ios_root / "UltronIOS" / "Services" / "PhoneActionRouter.swift",
         ios_root / "UltronIOS" / "Views" / "UltronCoreDialView.swift",
         ios_root / "UltronIOS" / "Views" / "MainHUDView.swift",
-        ios_root / "UltronIOS" / "Views" / "CameraARBackdropView.swift",
         ios_root / "UltronIOS" / "Intents" / "UltronAppIntents.swift",
         ios_root / "UltronIOS" / "Info.plist",
         ios_root / "UltronIOS" / "Assets.xcassets" / "Contents.json",
@@ -211,21 +209,28 @@ def test_native_ios_project_structure_syntax_and_features() -> None:
         "InstantDatasetEngine.swift",
         "UltronLiveActivityAttributes.swift",
         "LiveActivityManager.swift",
-        "BackdropStorage.swift",
-        "CameraARBackdropView.swift",
     ):
         assert fn in pbx_src
+    for removed_fn in ("BackdropStorage.swift", "CameraARBackdropView.swift"):
+        assert not (ios_root / "UltronIOS" / "Services" / removed_fn).exists()
+        assert not (ios_root / "UltronIOS" / "Views" / removed_fn).exists()
+        assert removed_fn not in pbx_src
     proj_yml = (ios_root / "project.yml").read_text(encoding="utf-8")
     assert proj_yml.count("path: Shared") == 2
 
     models_src = (ios_root / "UltronIOS" / "Models" / "UltronModels.swift").read_text(encoding="utf-8")
-    assert "BackdropMode" in models_src
+    assert "BackdropMode" not in models_src
     hud_src = (ios_root / "UltronIOS" / "Views" / "MainHUDView.swift").read_text(encoding="utf-8")
-    assert "PhotosPicker" in hud_src and "CameraARBackdropView" in hud_src
+    assert "allowsHitTesting(false)" in hud_src
+    assert "PhotosPicker" not in hud_src
+    assert "CameraARBackdropView" not in hud_src
+    assert "Timer.publish" not in hud_src
     dial_src = (ios_root / "UltronIOS" / "Views" / "UltronCoreDialView.swift").read_text(encoding="utf-8")
     assert '"U.L.T.R.O.N"' in dial_src
-    cam_src = (ios_root / "UltronIOS" / "Views" / "CameraARBackdropView.swift").read_text(encoding="utf-8")
-    assert "AVCaptureSession" in cam_src
+    assert "by: 60.0" in dial_src
+    assert "allowsHitTesting(false)" in dial_src
+    assert "contentShape(Circle())" in dial_src
+    assert "repeatForever" not in dial_src
 
     intent_src = (ios_root / "UltronIOS" / "Intents" / "UltronAppIntents.swift").read_text(encoding="utf-8")
     assert (
@@ -235,7 +240,8 @@ def test_native_ios_project_structure_syntax_and_features() -> None:
         and "ReadWhatsAppMessageIntent" in intent_src
     )
     plist_src = (ios_root / "UltronIOS" / "Info.plist").read_text(encoding="utf-8")
-    assert "whatsapp" in plist_src and "NSSupportsLiveActivities" in plist_src and "NSCameraUsageDescription" in plist_src
+    assert "whatsapp" in plist_src and "NSSupportsLiveActivities" in plist_src
+    assert "NSCameraUsageDescription" not in plist_src
     widget_src = (ios_root / "UltronWidget" / "UltronWidget.swift").read_text(encoding="utf-8")
     assert (
         "WidgetConfiguration" in widget_src

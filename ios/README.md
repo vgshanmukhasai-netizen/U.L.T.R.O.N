@@ -5,8 +5,8 @@ Native SwiftUI iOS 17+ app built specifically for **iPhone 15** with:
 - **Exact ULTRON Neural Voice on iPhone**: Speaks using your laptop ULTRON's real Edge TTS bass neural voice (`POST /api/voice/synthesize`, `en-US-ChristopherNeural`, pitch `-7Hz`) over Wi-Fi, and selects the deepest enhanced male iOS voice when offline on 5G.
 - **Ultra-Low Battery OLED Always-On Screensaver**: Uses true `#000000` OLED black, pauses GPU rotation animations, slows timer ticks to 60s, shifts pixels `±3pt` to prevent burn-in, and dims brightness cleanly (`0.10` -> restores on touch).
 - **Gold & Crimson Concentric HUD Dial + 6 Radial Actions**: Briefing/Calendar, Music (`youtubemusic://` / Apple Music), Voice Mic, Quick Apps & Skills Launchpad, Read WhatsApp, and Study Mode.
-- **Lock Screen & StandBy Widgets (`WidgetKit`)** + **Dynamic Island Live Activity (`ActivityKit`)** + **Siri / Back-Tap / Shortcuts Auto-Start (`AppIntents`)**.
-- **Transparent Glass & See-Through AR Backdrops**: Switch anytime between **Frosted Glass** (float ULTRON over a screenshot of your iPhone Home Screen / wallpaper), **Live Camera AR** (rear camera softly visible behind frosted ULTRON glass), and **OLED Black** (`#000000` eco screensaver).
+- **Lock Screen & StandBy Widgets (`WidgetKit`)** + **Dynamic Island Live Activity (`ActivityKit`, optional)** + **Siri / Back-Tap / Shortcuts Auto-Start (`AppIntents`)**.
+- **Pure `#000000` OLED Cool-Running HUD**: Zero background camera capture, zero continuous dial rotation animations, zero shadow blur passes, and 60-second clock updates so your iPhone 15 stays cool while every radial & core button responds instantaneously.
 
 ---
 

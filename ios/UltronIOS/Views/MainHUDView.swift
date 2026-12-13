@@ -1,22 +1,22 @@
-import PhotosUI
 import SwiftUI
 
 struct MainHUDView: View {
     @EnvironmentObject private var appState: AppState
     @State private var searchText: String = ""
-    @State private var lastTouchAt: Date = Date()
+    @State private var idleDimTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
-            // Adaptive HUD Backdrop: Frosted Wallpaper Glass / Live Camera AR / OLED Black
-            hudBackdropLayer
+            // Pure #000000 OLED black background for cool operation & battery efficiency
+            UltronTheme.oledBlack
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
 
-            // Subtle ambient gold/crimson core aura behind HUD
+            // Subtle static ambient gold/crimson core aura behind HUD
             RadialGradient(
                 gradient: Gradient(colors: [
-                    UltronTheme.gold.opacity(appState.ecoActive ? 0.03 : 0.12),
-                    UltronTheme.crimson.opacity(appState.ecoActive ? 0.015 : 0.06),
+                    UltronTheme.gold.opacity(appState.ecoActive ? 0.03 : 0.11),
+                    UltronTheme.crimson.opacity(appState.ecoActive ? 0.015 : 0.05),
                     Color.clear,
                 ]),
                 center: .center,
@@ -24,13 +24,15 @@ struct MainHUDView: View {
                 endRadius: 340
             )
             .ignoresSafeArea()
+            .allowsHitTesting(false)
 
             VStack(spacing: 14) {
-                // Top HUD crimson crown arc + Ask/Search pill + Settings gear
+                // Top HUD crimson crown arc + Ask/Search pill + Settings gear & route badge
                 VStack(spacing: 10) {
                     TopCrimsonArc()
                         .frame(height: 16)
                         .opacity(appState.isScreensaverDimmed ? 0.30 : 0.95)
+                        .allowsHitTesting(false)
 
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
@@ -61,7 +63,10 @@ struct MainHUDView: View {
                                 Image(systemName: "arrow.up.circle.fill")
                                     .font(.system(size: 18))
                                     .foregroundColor(UltronTheme.goldBright)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Circle())
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -82,15 +87,19 @@ struct MainHUDView: View {
                             Image(systemName: "gearshape.fill")
                                 .font(.system(size: 15))
                                 .foregroundColor(UltronTheme.goldBright)
-                                .padding(8)
-                                .background(Circle().fill(UltronTheme.panelDark))
-                                .overlay(Circle().stroke(UltronTheme.glassBorder, lineWidth: 1))
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(UltronTheme.panelDark).frame(width: 34, height: 34))
+                                .overlay(Circle().stroke(UltronTheme.glassBorder, lineWidth: 1).frame(width: 34, height: 34))
+                                .contentShape(Circle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Settings")
 
                         Button {
                             if appState.isScreensaverDimmed {
                                 registerTouch()
                             } else {
+                                idleDimTask?.cancel()
                                 appState.setScreensaverDimmed(true)
                             }
                         } label: {
@@ -101,39 +110,22 @@ struct MainHUDView: View {
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                             }
                             .foregroundColor(UltronTheme.goldBright)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
                             .background(Capsule().fill(UltronTheme.panelDark))
                             .overlay(Capsule().stroke(UltronTheme.glassBorder, lineWidth: 1))
+                            .contentShape(Capsule())
                         }
-
-                        Button {
-                            registerTouch()
-                            let modes = BackdropMode.allCases
-                            if let idx = modes.firstIndex(of: appState.settings.backdropMode) {
-                                appState.settings.backdropMode = modes[(idx + 1) % modes.count]
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: appState.settings.backdropMode == .cameraAR ? "camera.viewfinder" : "rectangle.stack")
-                                    .font(.system(size: 10.5))
-                                Text(appState.settings.backdropMode.shortBadge)
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            }
-                            .foregroundColor(UltronTheme.textPrimary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(UltronTheme.panelDark))
-                            .overlay(Capsule().stroke(UltronTheme.glassBorder, lineWidth: 1))
-                        }
+                        .buttonStyle(.plain)
                     }
                     .opacity(appState.isScreensaverDimmed ? 0.40 : 1.0)
                 }
                 .padding(.top, 8)
+                .zIndex(20)
 
                 Spacer(minLength: 4)
 
-                // Center ULTRON HUD Dial (OLED eco-aware)
+                // Center ULTRON HUD Dial (OLED eco-aware, zero continuous animations)
                 UltronCoreDialView(
                     phase: appState.phase,
                     audioLevel: appState.voice.audioLevel,
@@ -150,6 +142,7 @@ struct MainHUDView: View {
                         appState.wakeFromScreensaverAndAssist(startListening: true)
                     }
                 )
+                .zIndex(15)
 
                 Spacer(minLength: 4)
 
@@ -175,16 +168,19 @@ struct MainHUDView: View {
                                             .stroke(UltronTheme.glassBorder, lineWidth: 1)
                                     )
                             )
+                            .contentShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .buttonStyle(.plain)
+                    .zIndex(20)
                 }
 
-                // Bottom HUD crimson bracket + power core button
+                // Bottom HUD crimson bracket + instant tap power core button
                 ZStack {
                     BottomCrimsonBracket()
                         .frame(height: 26)
                         .padding(.horizontal, 60)
                         .opacity(appState.isScreensaverDimmed ? 0.30 : 0.95)
+                        .allowsHitTesting(false)
 
                     Button {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -192,6 +188,7 @@ struct MainHUDView: View {
                             registerTouch()
                             appState.wakeFromScreensaverAndAssist(startListening: false)
                         } else {
+                            idleDimTask?.cancel()
                             appState.setScreensaverDimmed(true)
                         }
                     } label: {
@@ -209,96 +206,93 @@ struct MainHUDView: View {
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(appState.isScreensaverDimmed ? UltronTheme.crimsonBright : UltronTheme.goldBright)
                         }
+                        .frame(width: 46, height: 46)
+                        .contentShape(Circle())
                     }
-                    .simultaneousGesture(
-                        LongPressGesture(minimumDuration: 0.6).onEnded { _ in
-                            appState.settings.alwaysOnScreensaver.toggle()
-                            appState.applyIdleTimerPolicy()
-                            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-                        }
-                    )
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Toggle OLED Eco Screensaver")
                 }
                 .padding(.bottom, 12)
+                .zIndex(20)
             }
 
-            // Full-screen transparent tap catcher when dimmed in screensaver mode so any touch wakes ULTRON
+            // Full-screen tap catcher rendered ONLY while screensaver is dimmed so any touch wakes ULTRON
             if appState.isScreensaverDimmed {
                 Color.black.opacity(0.01)
                     .ignoresSafeArea()
+                    .contentShape(Rectangle())
                     .onTapGesture {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         registerTouch()
                         appState.wakeFromScreensaverAndAssist(startListening: true)
                     }
+                    .zIndex(50)
             }
         }
         .statusBarHidden(appState.isScreensaverDimmed)
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
-            if appState.settings.alwaysOnScreensaver,
-               !appState.showAssistSheet,
-               !appState.showAppsSheet,
-               !appState.showSettingsSheet,
-               appState.phase == .idle,
-               !appState.isScreensaverDimmed,
-               Date().timeIntervalSince(lastTouchAt) > appState.settings.autoDimSeconds {
-                withAnimation(.easeInOut(duration: 0.6)) {
-                    appState.setScreensaverDimmed(true)
-                }
-            }
+        .onAppear {
+            scheduleIdleDim()
+        }
+        .onDisappear {
+            idleDimTask?.cancel()
+            idleDimTask = nil
+        }
+        .onChange(of: appState.showAssistSheet) { _, isOpen in
+            if !isOpen { scheduleIdleDim() }
+        }
+        .onChange(of: appState.showAppsSheet) { _, isOpen in
+            if !isOpen { scheduleIdleDim() }
+        }
+        .onChange(of: appState.showSettingsSheet) { _, isOpen in
+            if !isOpen { scheduleIdleDim() }
         }
         .sheet(isPresented: $appState.showAssistSheet) {
             AssistSheetView()
                 .environmentObject(appState)
                 .presentationDetents([.medium, .large])
-                .presentationBackground(.ultraThinMaterial)
+                .presentationBackground(Color.black)
         }
         .sheet(isPresented: $appState.showAppsSheet) {
             QuickAppsSheetView()
                 .environmentObject(appState)
                 .presentationDetents([.medium])
-                .presentationBackground(.ultraThinMaterial)
+                .presentationBackground(Color.black)
         }
         .sheet(isPresented: $appState.showSettingsSheet) {
             UltronSettingsView()
                 .environmentObject(appState)
                 .presentationDetents([.large])
-                .presentationBackground(.ultraThinMaterial)
+                .presentationBackground(Color.black)
         }
     }
 
     private func registerTouch() {
-        lastTouchAt = Date()
         appState.setScreensaverDimmed(false)
+        scheduleIdleDim()
     }
 
-    @ViewBuilder
-    private var hudBackdropLayer: some View {
-        if appState.isScreensaverDimmed || appState.settings.backdropMode == .oledBlack {
-            UltronTheme.oledBlack
-        } else if appState.settings.backdropMode == .cameraAR {
-            ZStack {
-                CameraARBackdropView(isActive: !appState.isScreensaverDimmed)
-                Color.black.opacity(appState.settings.glassTintOpacity)
-            }
-        } else {
-            ZStack {
-                if let img = appState.customBackdropImage {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                        .blur(radius: 6)
-                    Color.black.opacity(appState.settings.glassTintOpacity)
-                } else {
-                    LinearGradient(
-                        gradient: Gradient(colors: [
-                            Color(red: 14 / 255, green: 14 / 255, blue: 20 / 255),
-                            Color(red: 5 / 255, green: 5 / 255, blue: 8 / 255),
-                        ]),
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    GlassMatrixOverlay()
-                        .opacity(0.22)
+    private func scheduleIdleDim() {
+        idleDimTask?.cancel()
+        guard appState.settings.alwaysOnScreensaver,
+              !appState.showAssistSheet,
+              !appState.showAppsSheet,
+              !appState.showSettingsSheet else {
+            return
+        }
+        let delaySeconds = max(10, Int(appState.settings.autoDimSeconds))
+        idleDimTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                if appState.settings.alwaysOnScreensaver,
+                   !appState.showAssistSheet,
+                   !appState.showAppsSheet,
+                   !appState.showSettingsSheet,
+                   appState.phase == .idle,
+                   !appState.isScreensaverDimmed {
+                    withAnimation(.easeInOut(duration: 0.4)) {
+                        appState.setScreensaverDimmed(true)
+                    }
                 }
             }
         }
@@ -346,8 +340,8 @@ struct TopCrimsonArc: View {
                 )
             }
             .stroke(UltronTheme.crimsonBright, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-            .shadow(color: UltronTheme.crimsonBright, radius: 5)
         }
+        .allowsHitTesting(false)
     }
 }
 
@@ -364,29 +358,7 @@ struct BottomCrimsonBracket: View {
             }
             .stroke(UltronTheme.crimson, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
         }
-    }
-}
-
-struct GlassMatrixOverlay: View {
-    var body: some View {
-        Canvas { ctx, size in
-            let step: CGFloat = 28
-            var path = Path()
-            var x: CGFloat = 0
-            while x <= size.width {
-                path.move(to: CGPoint(x: x, y: 0))
-                path.addLine(to: CGPoint(x: x, y: size.height))
-                x += step
-            }
-            var y: CGFloat = 0
-            while y <= size.height {
-                path.move(to: CGPoint(x: 0, y: y))
-                path.addLine(to: CGPoint(x: size.width, y: y))
-                y += step
-            }
-            ctx.stroke(path, with: .color(UltronTheme.gold.opacity(0.22)), lineWidth: 0.5)
-        }
-        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 }
 
@@ -420,7 +392,9 @@ struct AssistSheetView: View {
                     .padding(.vertical, 7)
                     .background(Capsule().fill(appState.voice.isListening ? UltronTheme.crimsonBright : UltronTheme.gold))
                     .foregroundColor(.black)
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal)
             .padding(.top, 14)
@@ -431,6 +405,7 @@ struct AssistSheetView: View {
                         Button(chip) {
                             Task { await appState.sendUserQuery(chip) }
                         }
+                        .buttonStyle(.plain)
                         .font(.system(size: 11.5, weight: .medium))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
@@ -463,7 +438,7 @@ struct AssistSheetView: View {
                                     .padding(10)
                                     .background(
                                         RoundedRectangle(cornerRadius: 12)
-                                            .fill(msg.role == .user ? UltronTheme.gold.opacity(0.16) : Color.black.opacity(0.62))
+                                            .fill(msg.role == .user ? UltronTheme.gold.opacity(0.16) : Color.black.opacity(0.82))
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 12)
                                                     .stroke(UltronTheme.glassBorder, lineWidth: 1)
@@ -487,7 +462,7 @@ struct AssistSheetView: View {
                 TextField("Ask U.L.T.R.O.N anything...", text: $draft)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.7)))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.black))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(UltronTheme.glassBorder, lineWidth: 1))
                     .foregroundColor(UltronTheme.textPrimary)
                     .onSubmit {
@@ -506,12 +481,14 @@ struct AssistSheetView: View {
                         .padding(11)
                         .background(Circle().fill(UltronTheme.goldBright))
                         .foregroundColor(.black)
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal)
             .padding(.bottom, 14)
         }
-        .background(Color.black.opacity(0.88))
+        .background(Color.black)
     }
 }
 
@@ -537,7 +514,7 @@ struct QuickAppsSheetView: View {
                         VStack(spacing: 7) {
                             ZStack {
                                 Circle()
-                                    .fill(Color.black.opacity(0.75))
+                                    .fill(Color.black)
                                     .frame(width: 52, height: 52)
                                     .overlay(Circle().stroke(item.accent.opacity(0.65), lineWidth: 1.3))
                                 Image(systemName: item.icon)
@@ -548,6 +525,7 @@ struct QuickAppsSheetView: View {
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundColor(UltronTheme.textPrimary)
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -573,7 +551,7 @@ struct QuickAppsSheetView: View {
             Spacer()
         }
         .padding(.horizontal, 18)
-        .background(Color.black.opacity(0.9))
+        .background(Color.black)
     }
 }
 
@@ -583,59 +561,10 @@ struct UltronSettingsView: View {
     @State private var statusBanner: String = ""
     @State private var geminiBanner: String = ""
     @State private var verifyingGemini: Bool = false
-    @State private var selectedPhotoItem: PhotosPickerItem?
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Transparent Glass, AR & Dynamic Island") {
-                    Picker("Backdrop Mode", selection: Binding(
-                        get: { appState.settings.backdropMode },
-                        set: { appState.settings.backdropMode = $0 }
-                    )) {
-                        ForEach(BackdropMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        Label(
-                            appState.customBackdropImage == nil
-                                ? "Pick Home Screen Screenshot / Wallpaper"
-                                : "Change Frosted Glass Wallpaper",
-                            systemImage: "photo.on.rectangle.angled"
-                        )
-                    }
-                    .onChange(of: selectedPhotoItem) { _, newItem in
-                        guard let newItem else { return }
-                        Task {
-                            if let data = try? await newItem.loadTransferable(type: Data.self) {
-                                await MainActor.run {
-                                    appState.updateBackdropImage(from: data)
-                                }
-                            }
-                        }
-                    }
-
-                    if appState.customBackdropImage != nil {
-                        Button("Clear Wallpaper", role: .destructive) {
-                            appState.clearBackdropImage()
-                        }
-                    }
-
-                    VStack(alignment: .leading) {
-                        Text("Glass Tint Darkness: \(Int(appState.settings.glassTintOpacity * 100))%")
-                            .font(.subheadline)
-                        Slider(value: $appState.settings.glassTintOpacity, in: 0.15...0.80, step: 0.05)
-                            .tint(UltronTheme.gold)
-                    }
-
-                    Toggle("Pin ULTRON to Dynamic Island & Lock Screen", isOn: $appState.settings.liveActivityEnabled)
-                        .onChange(of: appState.settings.liveActivityEnabled) { _, _ in
-                            appState.syncLiveActivity()
-                        }
-                }
-
                 Section("Gemini AI Key (Dataset -> Live API Auto-Shift)") {
                     HStack {
                         Text("Active Route")
@@ -698,7 +627,7 @@ struct UltronSettingsView: View {
                     }
                 }
 
-                Section("ULTRON Voice & Low-Battery OLED Screensaver") {
+                Section("iPhone 15 OLED Always-On & Battery") {
                     Toggle("Use Exact PC ULTRON Voice (Edge TTS)", isOn: $appState.settings.usePcNeuralVoice)
                     Toggle("Speak ULTRON Replies Out Loud", isOn: $appState.settings.speakResponses)
                     Toggle("Keep Screen Always-On (HUD Screensaver)", isOn: $appState.settings.alwaysOnScreensaver)
@@ -712,6 +641,10 @@ struct UltronSettingsView: View {
                         Slider(value: $appState.settings.autoDimSeconds, in: 15...180, step: 15)
                             .tint(UltronTheme.gold)
                     }
+                    Toggle("Pin ULTRON to Dynamic Island (Optional)", isOn: $appState.settings.liveActivityEnabled)
+                        .onChange(of: appState.settings.liveActivityEnabled) { _, _ in
+                            appState.syncLiveActivity()
+                        }
                 }
 
                 Section("iPhone 15 Calls, WhatsApp & Auto-Start Setup") {

@@ -21,7 +21,6 @@ final class AppState: ObservableObject {
     @Published var batteryPercent: Int = 100
     @Published var isCharging: Bool = false
     @Published var isScreensaverDimmed: Bool = false
-    @Published var customBackdropImage: UIImage? = BackdropStorage.load()
     @Published var showAssistSheet: Bool = false
     @Published var showAppsSheet: Bool = false
     @Published var showSettingsSheet: Bool = false
@@ -65,22 +64,10 @@ final class AppState: ObservableObject {
         }
         let st = UIDevice.current.batteryState
         isCharging = (st == .charging || st == .full)
-        syncLiveActivity()
     }
 
     func applyIdleTimerPolicy() {
         UIApplication.shared.isIdleTimerDisabled = settings.alwaysOnScreensaver
-    }
-
-    func updateBackdropImage(from data: Data?) {
-        guard let data, let saved = BackdropStorage.save(data: data) else { return }
-        customBackdropImage = saved
-        settings.backdropMode = .frostedGlass
-    }
-
-    func clearBackdropImage() {
-        BackdropStorage.clear()
-        customBackdropImage = nil
     }
 
     func syncLiveActivity() {

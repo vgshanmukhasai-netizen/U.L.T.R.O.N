@@ -16,30 +16,6 @@ enum BrainRouteState: String {
     case pcReady = "PC ULTRON"
 }
 
-enum BackdropMode: String, CaseIterable, Identifiable {
-    case frostedGlass = "frostedGlass"
-    case cameraAR = "cameraAR"
-    case oledBlack = "oledBlack"
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .frostedGlass: return "Frosted Glass"
-        case .cameraAR: return "Live Camera AR"
-        case .oledBlack: return "OLED Black"
-        }
-    }
-
-    var shortBadge: String {
-        switch self {
-        case .frostedGlass: return "GLASS"
-        case .cameraAR: return "AR HUD"
-        case .oledBlack: return "OLED"
-        }
-    }
-}
-
 struct UltronMessage: Identifiable, Codable, Equatable {
     enum Role: String, Codable {
         case user
@@ -101,12 +77,5 @@ final class UltronSettingsStore: ObservableObject {
     @AppStorage("ultron_auto_dim_seconds") var autoDimSeconds: Double = 30.0
     @AppStorage("ultron_speak_responses") var speakResponses: Bool = true
     @AppStorage("ultron_use_pc_neural_voice") var usePcNeuralVoice: Bool = true
-    @AppStorage("ultron_backdrop_mode") var backdropModeRaw: String = BackdropMode.frostedGlass.rawValue
-    @AppStorage("ultron_glass_opacity") var glassTintOpacity: Double = 0.45
-    @AppStorage("ultron_live_activity_enabled") var liveActivityEnabled: Bool = true
-
-    var backdropMode: BackdropMode {
-        get { BackdropMode(rawValue: backdropModeRaw) ?? .frostedGlass }
-        set { backdropModeRaw = newValue.rawValue }
-    }
+    @AppStorage("ultron_live_activity_enabled") var liveActivityEnabled: Bool = false
 }

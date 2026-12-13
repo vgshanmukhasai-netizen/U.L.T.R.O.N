@@ -20,8 +20,6 @@
 		AA000000000000000000010B /* InstantDatasetEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020C /* InstantDatasetEngine.swift */; };
 		AA000000000000000000010C /* UltronLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020D /* UltronLiveActivityAttributes.swift */; };
 		AA000000000000000000010D /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020E /* LiveActivityManager.swift */; };
-		AA000000000000000000010E /* BackdropStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020F /* BackdropStorage.swift */; };
-		AA000000000000000000010F /* CameraARBackdropView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000210 /* CameraARBackdropView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -40,8 +38,6 @@
 		AA000000000000000000020C /* InstantDatasetEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstantDatasetEngine.swift; sourceTree = "<group>"; };
 		AA000000000000000000020D /* UltronLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronLiveActivityAttributes.swift; sourceTree = "<group>"; };
 		AA000000000000000000020E /* LiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityManager.swift; sourceTree = "<group>"; };
-		AA000000000000000000020F /* BackdropStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackdropStorage.swift; sourceTree = "<group>"; };
-		AA0000000000000000000210 /* CameraARBackdropView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraARBackdropView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -103,7 +99,6 @@
 				AA0000000000000000000206 /* PhoneActionRouter.swift */,
 				AA000000000000000000020C /* InstantDatasetEngine.swift */,
 				AA000000000000000000020E /* LiveActivityManager.swift */,
-				AA000000000000000000020F /* BackdropStorage.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -113,7 +108,6 @@
 			children = (
 				AA0000000000000000000207 /* UltronCoreDialView.swift */,
 				AA0000000000000000000208 /* MainHUDView.swift */,
-				AA0000000000000000000210 /* CameraARBackdropView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -223,8 +217,6 @@
 				AA000000000000000000010B /* InstantDatasetEngine.swift in Sources */,
 				AA000000000000000000010C /* UltronLiveActivityAttributes.swift in Sources */,
 				AA000000000000000000010D /* LiveActivityManager.swift in Sources */,
-				AA000000000000000000010E /* BackdropStorage.swift in Sources */,
-				AA000000000000000000010F /* CameraARBackdropView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
