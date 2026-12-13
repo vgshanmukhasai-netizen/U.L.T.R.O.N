@@ -11,7 +11,7 @@ struct OpenUltronAssistIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         if let url = URL(string: "ultron://assist") {
-            UIApplication.shared.open(url)
+            await UIApplication.shared.open(url)
         }
         return .result()
     }
@@ -26,7 +26,7 @@ struct UltronBriefingIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         if let url = URL(string: "ultron://briefing") {
-            UIApplication.shared.open(url)
+           await UIApplication.shared.open(url)
         }
         return .result()
     }
