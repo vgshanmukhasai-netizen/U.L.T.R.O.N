@@ -38,12 +38,31 @@ class UltronSettings(BaseSettings):
     ultron_voice_enabled: bool = True
     ultron_tts_voice: str = "en-US-ChristopherNeural"
     ultron_tts_rate: str = "-4%"
-    ultron_tts_pitch: str = "-6Hz"
+    ultron_tts_pitch: str = "-7Hz"
     ultron_wake_word: str = "hey ultron"
     ultron_wake_enabled: bool = True
     ultron_stt_language: str = "en-IN"
     ultron_hotkey: str = "ctrl+alt+u"
     ultron_api_port: int = 8765
+    ultron_idle_sleep_seconds: int = 180
+    ultron_screen_watch_enabled: bool = True
+    ultron_screen_watch_interval_seconds: float = 2.5
+    ultron_screen_pause_seconds: float = 8.0
+    ultron_predictive_enabled: bool = True
+    ultron_auto_execute_confidence: float = 0.88
+    ultron_full_control_auto_complete: bool = False
+    ultron_mobile_lan_enabled: bool = False
+    ultron_mobile_token: str = ""
+
+    gmail_address: str = ""
+    gmail_app_password: str = ""
+    google_calendar_ics_url: str = ""
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    google_oauth_credentials_path: str = "data/google_credentials.json"
+    google_oauth_token_path: str = "data/google_token.json"
+    ultron_greet_on_boot: bool = True
+    ultron_welcome_back_on_resume: bool = True
 
     max_history_turns: int = 20
     require_approval_for_medium: bool = False

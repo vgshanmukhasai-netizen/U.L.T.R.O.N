@@ -23,6 +23,7 @@ from core.api_server import UltronService, create_app
 from core.brain import ProviderPreference
 from core.logger import setup_logging
 from interface.hotkey import GlobalHotkeyFilter
+from interface.session_events import WindowsSessionMonitor
 from interface.tray import (
     UltronSystemTray,
     apply_native_window_icon,
@@ -38,6 +39,7 @@ _INSTANCE_SERVER_NAME = "ultron_os_v7_instance"
 class _ShellBridge(QObject):
     summon_requested = Signal()
     window_action_requested = Signal(str)
+    power_state_requested = Signal(bool)
 
 
 def _find_available_port(preferred: int) -> int:
@@ -62,6 +64,7 @@ class UltronDesktopWindow(QMainWindow):
         self.bridge = _ShellBridge(self)
         self.bridge.summon_requested.connect(self.summon)
         self.bridge.window_action_requested.connect(self._handle_window_action)
+        self.bridge.power_state_requested.connect(self._handle_power_state)
 
         self.setWindowTitle("ULTRON OS — Shannu Command Center")
         self.setWindowIcon(create_ultron_icon())
@@ -167,7 +170,37 @@ class UltronDesktopWindow(QMainWindow):
         self.bridge.window_action_requested.emit(act)
         return True
 
+    def _set_web_lifecycle_frozen(self, frozen: bool) -> None:
+        try:
+            from PySide6.QtWebEngineCore import QWebEnginePage
+
+            page = self.web_view.page()
+            if hasattr(page, "setLifecycleState") and hasattr(QWebEnginePage, "LifecycleState"):
+                state = (
+                    QWebEnginePage.LifecycleState.Frozen
+                    if frozen
+                    else QWebEnginePage.LifecycleState.Active
+                )
+                page.setLifecycleState(state)
+        except Exception:
+            pass
+
+    def _handle_power_state(self, sleeping: bool) -> None:
+        if sleeping:
+            self.hide()
+            self._set_web_lifecycle_frozen(True)
+            if self._tray is not None:
+                self._tray.setToolTip("ULTRON OS v7.0 — Sleeping (Say 'Wake up')")
+        else:
+            self._set_web_lifecycle_frozen(False)
+            if self._tray is not None:
+                self._tray.setToolTip("ULTRON OS v7.0 — Active")
+            self.summon()
+
     def summon(self) -> None:
+        self._set_web_lifecycle_frozen(False)
+        if self._service.is_sleeping:
+            self._service.wake_from_sleep(source="hud", announce=False)
         self.showNormal()
         self.setWindowState(
             (self.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive
@@ -243,9 +276,10 @@ def run_desktop_app(
 
     port = _find_available_port(active_settings.ultron_api_port)
     fastapi_app = create_app(service=service)
+    bind_host = "0.0.0.0" if active_settings.ultron_mobile_lan_enabled else "127.0.0.1"
     config = uvicorn.Config(
         fastapi_app,
-        host="127.0.0.1",
+        host=bind_host,
         port=port,
         log_level="warning",
         log_config=None,
@@ -270,6 +304,7 @@ def run_desktop_app(
     service.attach_shell_callbacks(
         on_summon=lambda: window.bridge.summon_requested.emit(),
         on_window_action=window.handle_api_window_action,
+        on_power_state=lambda sleeping: window.bridge.power_state_requested.emit(sleeping),
     )
 
     def _handle_ipc_connection() -> None:
@@ -286,6 +321,8 @@ def run_desktop_app(
 
     if active_settings.ultron_wake_enabled:
         service.wake_listener.start()
+    if active_settings.ultron_screen_watch_enabled:
+        service.screen_watcher.start()
 
     tray = UltronSystemTray(
         on_toggle_hud=window.toggle_visibility,
@@ -304,6 +341,24 @@ def run_desktop_app(
     if hotkey_filter.register():
         app.installNativeEventFilter(hotkey_filter)
 
+    session_monitor = WindowsSessionMonitor()
+
+    def _on_session_resumed(reason: str) -> None:
+        if not active_settings.ultron_welcome_back_on_resume:
+            return
+        if service.is_sleeping:
+            service.wake_from_sleep(source=reason, announce=False)
+        threading.Thread(
+            target=service.trigger_system_greeting,
+            args=("welcome_back",),
+            daemon=True,
+            name="ultron-welcome-back",
+        ).start()
+
+    session_monitor.resumed.connect(_on_session_resumed)
+    app.installNativeEventFilter(session_monitor)
+    session_monitor.register_window(int(window.winId()))
+
     if start_hidden:
         tray.showMessage(
             "ULTRON OS v7.0",
@@ -313,10 +368,14 @@ def run_desktop_app(
         )
     else:
         window.summon()
-        if service.tts.enabled:
-            profile = service.memory_manager.get_profile()
-            mp3_path, spoken = service.tts.prepare_audio(build_greeting(profile.operator_name))
-            service.tts.speak_prepared_async(mp3_path, spoken)
+
+    if active_settings.ultron_greet_on_boot:
+        threading.Thread(
+            target=service.trigger_system_greeting,
+            args=("boot",),
+            daemon=True,
+            name="ultron-boot-greeting",
+        ).start()
 
     try:
         return app.exec()
@@ -324,4 +383,5 @@ def run_desktop_app(
         server.should_exit = True
         ipc_server.close()
         hotkey_filter.unregister()
+        session_monitor.unregister_window()
         service.shutdown()

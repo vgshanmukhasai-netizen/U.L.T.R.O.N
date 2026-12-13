@@ -14,6 +14,7 @@ export default function AICore({
   size = 265,
   personalityId = 'sovereign',
   transitionKey = 0,
+  paused = false,
   onClick,
 }) {
   const canvasRef = useRef(null);
@@ -21,6 +22,7 @@ export default function AICore({
   const internalLevelRef = useRef(level);
   const paletteRef = useRef(PALETTES[personalityId] || PALETTES.sovereign);
   const cascadeRef = useRef(0);
+  const pausedRef = useRef(paused);
 
   useEffect(() => {
     stateRef.current = state;
@@ -39,6 +41,10 @@ export default function AICore({
       cascadeRef.current = 1.0;
     }
   }, [transitionKey]);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -171,6 +177,10 @@ export default function AICore({
     const tempArc = { x: 0, y: 0, z: 0, scale: 1 };
 
     const render = () => {
+      if (pausedRef.current || document.hidden) {
+        rafId = 0;
+        return;
+      }
       tick += 0.016;
       const st = stateRef.current;
       const rawLvl = externalLevelRef ? externalLevelRef.current : internalLevelRef.current;
@@ -392,9 +402,19 @@ export default function AICore({
       rafId = requestAnimationFrame(render);
     };
 
+    const resumeIfActive = () => {
+      if (!pausedRef.current && !document.hidden && !rafId) {
+        rafId = requestAnimationFrame(render);
+      }
+    };
+
+    document.addEventListener('visibilitychange', resumeIfActive);
     rafId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(rafId);
-  }, [size, externalLevelRef]);
+    return () => {
+      document.removeEventListener('visibilitychange', resumeIfActive);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [size, externalLevelRef, paused]);
 
   return (
     <div

@@ -7,6 +7,10 @@ import {
   Volume2,
   VolumeX,
   Radio,
+  Moon,
+  Eye,
+  EyeOff,
+  Zap,
 } from 'lucide-react';
 
 export default function TopBar({
@@ -15,12 +19,19 @@ export default function TopBar({
   warmupState,
   personality,
   voiceState,
+  conversationActive,
+  sleeping,
   wakeEnabled,
   ttsEnabled,
+  screenWatchEnabled,
+  fullControlAuto,
   pinned,
   onTogglePin,
   onToggleWake,
   onToggleTts,
+  onToggleScreenWatch,
+  onToggleFullControl,
+  onSleep,
   onWindowAction,
 }) {
   const handleBarMouseDown = (e) => {
@@ -77,13 +88,59 @@ export default function TopBar({
           {ttsEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
         </button>
 
-        {voiceState !== 'idle' && (
+        {onToggleScreenWatch && (
+          <button
+            className={`icon-btn ${screenWatchEnabled ? 'active' : ''}`}
+            title={
+              screenWatchEnabled
+                ? 'Live Screen Copilot ON — Click to pause'
+                : 'Enable Live Screen Copilot'
+            }
+            onClick={() => onToggleScreenWatch(!screenWatchEnabled)}
+          >
+            {screenWatchEnabled ? <Eye size={14} /> : <EyeOff size={14} />}
+          </button>
+        )}
+
+        {onToggleFullControl && (
+          <button
+            className={`icon-btn ${fullControlAuto ? 'red-active' : ''}`}
+            title={
+              fullControlAuto
+                ? 'Full Control Mode ON (Auto-completing high-confidence actions) — Click for Supervised'
+                : 'Enable Full Control Mode (Auto-complete + Admin Override)'
+            }
+            onClick={() => onToggleFullControl(!fullControlAuto)}
+          >
+            <Zap size={14} />
+          </button>
+        )}
+
+        {sleeping ? (
+          <span className="pill-badge mono" title="Low-Power Eco Sleep — say 'Wake up' to resume" style={{ color: '#988F82' }}>
+            ECO SLEEP
+          </span>
+        ) : voiceState !== 'idle' ? (
           <span className={`pill-badge ${voiceState === 'listening' ? 'warn' : 'gold'}`}>
             {voiceState.toUpperCase()}
           </span>
-        )}
+        ) : conversationActive ? (
+          <span className="pill-badge gold" title="Speak directly — no wake word needed">
+            CONVERSATION
+          </span>
+        ) : null}
 
         <div style={{ width: 1, height: 18, background: 'rgba(255,168,56,0.14)', margin: '0 3px' }} />
+
+        {onSleep && (
+          <button
+            className="icon-btn"
+            title="Put ULTRON into Low-Power Sleep (Say 'Wake up' to resume)"
+            onClick={onSleep}
+          >
+            <Moon size={13} />
+          </button>
+        )}
 
         <button
           className={`icon-btn ${pinned ? 'red-active' : ''}`}

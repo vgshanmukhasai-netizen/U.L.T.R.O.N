@@ -1,9 +1,18 @@
-import React, { useRef, useState } from 'react';
-import { Eye, Camera, Sparkles, Upload } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Eye, EyeOff, Camera, Sparkles, Upload, RefreshCw, Zap, Play, X } from 'lucide-react';
 import { apiPost } from '../api/client.js';
 
-export default function VisionPage({ onExecuteAutomation }) {
+export default function VisionPage({
+  onExecuteAutomation,
+  visionStatus,
+  onUpdateWatcher,
+  predictor,
+  onExecutePrediction,
+  onPredictionFeedback,
+  onToggleFullControl,
+}) {
   const [screenshotTick, setScreenshotTick] = useState(0);
+  const [liveTick, setLiveTick] = useState(() => Date.now());
   const [uploadedPreview, setUploadedPreview] = useState('');
   const [uploadedMime, setUploadedMime] = useState('image/png');
   const [statusMsg, setStatusMsg] = useState('');
@@ -11,6 +20,15 @@ export default function VisionPage({ onExecuteAutomation }) {
   const [analysisText, setAnalysisText] = useState('');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
+
+  const watchEnabled = Boolean(visionStatus?.enabled);
+  const pauseThreshold = Number(visionStatus?.pause_threshold_seconds || 8);
+
+  useEffect(() => {
+    if (!watchEnabled) return undefined;
+    const timer = setInterval(() => setLiveTick(Date.now()), 3000);
+    return () => clearInterval(timer);
+  }, [watchEnabled]);
 
   const handleCapture = async () => {
     setStatusMsg('Capturing live Windows desktop...');
@@ -87,6 +105,156 @@ export default function VisionPage({ onExecuteAutomation }) {
         </div>
       )}
 
+      {onUpdateWatcher && (
+        <div
+          className="glass-card"
+          style={{
+            padding: '10px 12px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`btn ${watchEnabled ? 'btn-primary' : ''}`}
+              onClick={() => onUpdateWatcher({ enabled: !watchEnabled })}
+            >
+              {watchEnabled ? <Eye size={14} /> : <EyeOff size={14} />}
+              {watchEnabled ? 'Live Watch: ON' : 'Live Watch: OFF'}
+            </button>
+            <label className="mono" style={{ fontSize: 11, color: '#B4AA9D', display: 'flex', alignItems: 'center', gap: 6 }}>
+              PAUSE TRIGGER:
+              <select
+                className="ultron-input"
+                style={{ width: 'auto', padding: '4px 8px', fontSize: 11 }}
+                value={pauseThreshold}
+                onChange={(e) => onUpdateWatcher({ pause_threshold_seconds: Number(e.target.value) })}
+              >
+                <option value={5}>5s</option>
+                <option value={8}>8s</option>
+                <option value={15}>15s</option>
+                <option value={30}>30s</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                setStatusMsg('Inspecting live screen for paused tasks...');
+                try {
+                  const res = await onUpdateWatcher({ check_now: true });
+                  setLiveTick(Date.now());
+                  setStatusMsg(
+                    res?.proposal
+                      ? `Proposal ready: ${res.proposal.suggestion_title}`
+                      : 'Live screen checked — no paused task detected right now.'
+                  );
+                } catch (err) {
+                  setStatusMsg(err.message);
+                }
+              }}
+            >
+              <RefreshCw size={13} /> Check Screen Now
+            </button>
+          </div>
+          <div className="mono" style={{ fontSize: 11, color: '#988F82' }}>
+            {visionStatus?.active_window ? `WINDOW: ${visionStatus.active_window}` : 'WINDOW: --'}
+            {' · '}
+            {`IDLE: ${Math.round(visionStatus?.idle_seconds || 0)}s`}
+          </div>
+        </div>
+      )}
+
+      {predictor && onToggleFullControl && (
+        <div
+          className="glass-card"
+          style={{
+            padding: '10px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`btn ${predictor.full_control_auto ? 'btn-danger' : ''}`}
+                onClick={() => onToggleFullControl(!predictor.full_control_auto)}
+              >
+                <Zap size={14} />
+                {predictor.full_control_auto ? 'Full Control: ON' : 'Full Control: OFF'}
+              </button>
+              <span className="pill-badge gold mono" style={{ fontSize: 10.5 }}>
+                PRECISION: {predictor.metrics?.precision_pct ?? 100}%
+              </span>
+              <span className="pill-badge mono" style={{ fontSize: 10.5, color: '#B4AA9D' }}>
+                LEARNED PATTERNS: {predictor.metrics?.learned_actions ?? 0}
+              </span>
+            </div>
+            <span className="mono" style={{ fontSize: 10.5, color: '#988F82' }}>
+              AUTO THRESHOLD: {Math.round((predictor.auto_execute_confidence || 0.88) * 100)}%
+            </span>
+          </div>
+
+          {Array.isArray(predictor.predictions) && predictor.predictions.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {predictor.predictions.slice(0, 3).map((pred) => (
+                <div
+                  key={pred.prediction_id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    background: 'rgba(2,2,3,0.7)',
+                    border: '1px solid rgba(255,168,56,0.12)',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: '#F2ECE1' }}>
+                      {pred.title}{' '}
+                      <span className="mono" style={{ fontSize: 10.5, color: '#FFCA64' }}>
+                        ({Math.round((pred.confidence || 0) * 100)}%)
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#988F82' }}>{pred.reason}</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    {onExecutePrediction && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ padding: '4px 9px', fontSize: 11 }}
+                        onClick={() => onExecutePrediction(pred.prediction_id)}
+                      >
+                        <Play size={11} /> Run
+                      </button>
+                    )}
+                    {onPredictionFeedback && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Dismiss prediction"
+                        onClick={() => onPredictionFeedback(pred.action_key, false)}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div
         className="glass-card"
         style={{
@@ -106,9 +274,15 @@ export default function VisionPage({ onExecuteAutomation }) {
             alt="Latest ULTRON desktop capture"
             style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 10, border: '1px solid rgba(255,184,48,0.35)' }}
           />
+        ) : watchEnabled && visionStatus?.has_live_frame ? (
+          <img
+            src={`/api/vision/live-frame?t=${liveTick}`}
+            alt="ULTRON live screen stream"
+            style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 10, border: '1px solid rgba(255,184,48,0.35)' }}
+          />
         ) : (
           <div style={{ textAlign: 'center', color: '#988F82', fontSize: 13 }}>
-            Click &quot;Capture Screen&quot; or &quot;Analyze Screen&quot; so ULTRON can see what is on your monitor.
+            Click &quot;Capture Screen&quot; or enable Live Watch so ULTRON can observe your screen and offer permission-gated help whenever you pause.
           </div>
         )}
       </div>

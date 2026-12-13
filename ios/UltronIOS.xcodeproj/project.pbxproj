@@ -1,0 +1,281 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000000000000000000101 /* UltronIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000201 /* UltronIOSApp.swift */; };
+		AA0000000000000000000102 /* UltronTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000202 /* UltronTheme.swift */; };
+		AA0000000000000000000103 /* UltronModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000203 /* UltronModels.swift */; };
+		AA0000000000000000000104 /* UltronClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000204 /* UltronClient.swift */; };
+		AA0000000000000000000105 /* VoiceAssistantManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000205 /* VoiceAssistantManager.swift */; };
+		AA0000000000000000000106 /* PhoneActionRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000206 /* PhoneActionRouter.swift */; };
+		AA0000000000000000000107 /* UltronCoreDialView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000207 /* UltronCoreDialView.swift */; };
+		AA0000000000000000000108 /* MainHUDView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000208 /* MainHUDView.swift */; };
+		AA0000000000000000000109 /* UltronAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000209 /* UltronAppIntents.swift */; };
+		AA000000000000000000010A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020A /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		AA0000000000000000000200 /* UltronIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = UltronIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000201 /* UltronIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronIOSApp.swift; sourceTree = "<group>"; };
+		AA0000000000000000000202 /* UltronTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronTheme.swift; sourceTree = "<group>"; };
+		AA0000000000000000000203 /* UltronModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronModels.swift; sourceTree = "<group>"; };
+		AA0000000000000000000204 /* UltronClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronClient.swift; sourceTree = "<group>"; };
+		AA0000000000000000000205 /* VoiceAssistantManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAssistantManager.swift; sourceTree = "<group>"; };
+		AA0000000000000000000206 /* PhoneActionRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneActionRouter.swift; sourceTree = "<group>"; };
+		AA0000000000000000000207 /* UltronCoreDialView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronCoreDialView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000208 /* MainHUDView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainHUDView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000209 /* UltronAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronAppIntents.swift; sourceTree = "<group>"; };
+		AA000000000000000000020A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AA000000000000000000020B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AA0000000000000000000301 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		AA0000000000000000000400 = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000401 /* UltronIOS */,
+				AA0000000000000000000409 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000401 /* UltronIOS */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000201 /* UltronIOSApp.swift */,
+				AA0000000000000000000402 /* Theme */,
+				AA0000000000000000000403 /* Models */,
+				AA0000000000000000000404 /* Services */,
+				AA0000000000000000000405 /* Views */,
+				AA0000000000000000000406 /* Intents */,
+				AA000000000000000000020A /* Assets.xcassets */,
+				AA000000000000000000020B /* Info.plist */,
+			);
+			path = UltronIOS;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000402 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000202 /* UltronTheme.swift */,
+			);
+			path = Theme;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000403 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000203 /* UltronModels.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000404 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000204 /* UltronClient.swift */,
+				AA0000000000000000000205 /* VoiceAssistantManager.swift */,
+				AA0000000000000000000206 /* PhoneActionRouter.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000405 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000207 /* UltronCoreDialView.swift */,
+				AA0000000000000000000208 /* MainHUDView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000406 /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000209 /* UltronAppIntents.swift */,
+			);
+			path = Intents;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000409 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000200 /* UltronIOS.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		AA0000000000000000000501 /* UltronIOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000602 /* Build configuration list for PBXNativeTarget "UltronIOS" */;
+			buildPhases = (
+				AA0000000000000000000701 /* Sources */,
+				AA0000000000000000000301 /* Frameworks */,
+				AA0000000000000000000702 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = UltronIOS;
+			productName = UltronIOS;
+			productReference = AA0000000000000000000200 /* UltronIOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AA0000000000000000000500 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1540;
+				LastUpgradeCheck = 1540;
+				TargetAttributes = {
+					AA0000000000000000000501 = {
+						CreatedOnToolsVersion = 15.4;
+					};
+				};
+			};
+			buildConfigurationList = AA0000000000000000000601 /* Build configuration list for PBXProject "UltronIOS" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = AA0000000000000000000400;
+			productRefGroup = AA0000000000000000000409 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				AA0000000000000000000501 /* UltronIOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AA0000000000000000000702 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA000000000000000000010A /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		AA0000000000000000000701 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000000101 /* UltronIOSApp.swift in Sources */,
+				AA0000000000000000000102 /* UltronTheme.swift in Sources */,
+				AA0000000000000000000103 /* UltronModels.swift in Sources */,
+				AA0000000000000000000104 /* UltronClient.swift in Sources */,
+				AA0000000000000000000105 /* VoiceAssistantManager.swift in Sources */,
+				AA0000000000000000000106 /* PhoneActionRouter.swift in Sources */,
+				AA0000000000000000000107 /* UltronCoreDialView.swift in Sources */,
+				AA0000000000000000000108 /* MainHUDView.swift in Sources */,
+				AA0000000000000000000109 /* UltronAppIntents.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		AA0000000000000000000801 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		AA0000000000000000000802 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		AA0000000000000000000803 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				INFOPLIST_FILE = UltronIOS/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shannu.ultron;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		AA0000000000000000000804 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				INFOPLIST_FILE = UltronIOS/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shannu.ultron;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AA0000000000000000000601 /* Build configuration list for PBXProject "UltronIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000801 /* Debug */,
+				AA0000000000000000000802 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000000602 /* Build configuration list for PBXNativeTarget "UltronIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000803 /* Debug */,
+				AA0000000000000000000804 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+	};
+	rootObject = AA0000000000000000000500 /* Project object */;
+}

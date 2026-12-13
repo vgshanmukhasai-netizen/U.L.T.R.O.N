@@ -100,7 +100,7 @@ function buildModelGeometry(modelId) {
   return { pts, edges };
 }
 
-export default function HoloLabPage({ holoCommand }) {
+export default function HoloLabPage({ holoCommand, paused = false }) {
   const canvasRef = useRef(null);
   const videoRef = useRef(null);
   const motionCanvasRef = useRef(null);
@@ -194,12 +194,28 @@ export default function HoloLabPage({ holoCommand }) {
       });
       ctx.restore();
 
+      if (paused || document.hidden) {
+        rafId = 0;
+        return;
+      }
       rafId = requestAnimationFrame(render);
     };
 
-    rafId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(rafId);
-  }, [modelId]);
+    const resumeIfActive = () => {
+      if (!paused && !document.hidden && !rafId) {
+        rafId = requestAnimationFrame(render);
+      }
+    };
+
+    if (!paused && !document.hidden) {
+      rafId = requestAnimationFrame(render);
+    }
+    document.addEventListener('visibilitychange', resumeIfActive);
+    return () => {
+      document.removeEventListener('visibilitychange', resumeIfActive);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [modelId, paused]);
 
   // Optical hand-motion / swipe gesture tracking over WebRTC camera feed
   useEffect(() => {

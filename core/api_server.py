@@ -7,41 +7,106 @@ import base64
 from collections import deque
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+import ctypes
+import ctypes.wintypes
 from datetime import datetime, timezone
+import gc
+import hmac
+import json
 import logging
+import os
 from pathlib import Path
+import re
+import secrets
+import socket
 import threading
+import time
 import uuid
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+import psutil
 from pydantic import BaseModel, Field
 
 from automation.command_router import CommandRouter
 from automation.windows_control import WindowsController
 from config.persona import build_greeting, list_personalities, match_personality_switch_command
 from config.settings import UltronSettings, get_settings
-from core.action_agent import ActionAgent
+from core.action_agent import ActionAgent, strip_action_markup
+from core.action_predictor import ActionPredictor, is_safe_for_auto_execution
 from core.autonomous_tasks import AutonomousManager
-from core.brain import ProviderPreference, UltronBrain
+from core.brain import ChatMessage, ProviderPreference, UltronBrain
 from core.events import Event, EventBus, EventType
+from core.google_workspace import GoogleWorkspaceService, update_env_file
 from core.instant_dataset import InstantDatasetEngine
 from core.logger import get_audit_logger, setup_logging
 from core.network_nodes import RemoteNode
 from core.rnd_engine import calculate_circuit, calculate_mechanics, run_simulation, search_arxiv
 from core.security import ActionRequest, SecurityGate
 from core.system_intel import get_system_snapshot
+from core.tutor_engine import TutorEngine
 from core.web_research import research_topic
 from memory.manager import MemoryManager
 from memory.mongo_store import MongoMemoryStore
 from voice.listener import WakeWordListener
 from voice.stt import SpeechRecognizer
 from voice.tts import VoiceSynthesizer
+from vision.screen_watcher import ScreenProposal, ScreenWatcher
 
 _log = logging.getLogger("ultron.api")
+
+
+def _get_local_lan_ip() -> str:
+    """Best-effort detection of the active Wi-Fi/LAN IPv4 address for iPhone pairing."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(0.2)
+            sock.connect(("8.8.8.8", 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except Exception:
+        pass
+    try:
+        host_ip = socket.gethostbyname(socket.gethostname())
+        if host_ip and not host_ip.startswith("127."):
+            return host_ip
+    except Exception:
+        pass
+    return "127.0.0.1"
+
+
+def _trim_process_memory() -> None:
+    """Scale down working-set RAM for ULTRON and child QtWebEngine renderers during sleep."""
+    gc.collect()
+    if os.name != "nt":
+        return
+    try:
+        kernel32 = ctypes.windll.kernel32
+        psapi = ctypes.windll.psapi
+        kernel32.GetCurrentProcess.restype = ctypes.wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [ctypes.wintypes.DWORD, ctypes.wintypes.BOOL, ctypes.wintypes.DWORD]
+        kernel32.OpenProcess.restype = ctypes.wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [ctypes.wintypes.HANDLE]
+        psapi.EmptyWorkingSet.argtypes = [ctypes.wintypes.HANDLE]
+        psapi.EmptyWorkingSet.restype = ctypes.wintypes.BOOL
+
+        psapi.EmptyWorkingSet(kernel32.GetCurrentProcess())
+
+        # Trim QtWebEngine / Chromium child processes so UI memory scales down too
+        proc = psutil.Process()
+        for child in proc.children(recursive=True):
+            handle = kernel32.OpenProcess(0x0500, False, child.pid)  # PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION
+            if handle:
+                try:
+                    psapi.EmptyWorkingSet(handle)
+                finally:
+                    kernel32.CloseHandle(handle)
+    except Exception:
+        pass
 
 
 class ChatRequest(BaseModel):
@@ -81,6 +146,7 @@ class SettingsUpdateRequest(BaseModel):
     voice_enabled: bool | None = None
     wake_enabled: bool | None = None
     full_autonomous: bool | None = None
+    idle_sleep_seconds: int | None = None
 
 
 class SecurityDecisionRequest(BaseModel):
@@ -95,6 +161,40 @@ class VisionAnalyzeRequest(BaseModel):
     prompt: str = "Describe what is currently displayed on Shannu's screen."
     image_base64: str | None = None
     mime_type: str = "image/png"
+
+
+class ScreenWatcherUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    pause_threshold_seconds: float | None = None
+    sample_interval_seconds: float | None = None
+    check_now: bool = False
+
+
+class PredictionExecuteRequest(BaseModel):
+    prediction_id: str
+
+
+class PredictionFeedbackRequest(BaseModel):
+    action_key: str
+    accepted: bool
+
+
+class FullControlRequest(BaseModel):
+    enabled: bool
+    auto_execute_confidence: float | None = None
+
+
+class GoogleConfigureRequest(BaseModel):
+    gmail_address: str | None = None
+    gmail_app_password: str | None = None
+    calendar_ics_url: str | None = None
+    save_to_env: bool = True
+    oauth_client_id: str | None = None
+    oauth_client_secret: str | None = None
+
+
+class BriefingRequest(BaseModel):
+    mode: Literal["boot", "welcome_back", "manual"] = "manual"
 
 
 class ResearchRequest(BaseModel):
@@ -132,6 +232,35 @@ class RemoteNodeRequest(BaseModel):
 class RemoteExecRequest(BaseModel):
     command: str
     action: str = "run_powershell"
+
+
+class NeuralPulseRequest(BaseModel):
+    source: str
+    target: str
+    label: str = ""
+    kind: str = "signal"
+    intensity: float = 1.0
+
+
+class TutorLessonRequest(BaseModel):
+    title: str
+    rule: str
+    category: str = "custom"
+    priority: int = 4
+
+
+class TutorSkillRequest(BaseModel):
+    name: str
+    triggers: list[str] = Field(default_factory=list)
+    actions: list[dict[str, Any]] = Field(default_factory=list)
+    description: str = ""
+    spoken_reply: str = ""
+
+
+class MobilePairingRequest(BaseModel):
+    lan_enabled: bool | None = None
+    rotate_token: bool = False
+    save_to_env: bool = True
 
 
 def _default_agents() -> list[dict[str, Any]]:
@@ -208,6 +337,7 @@ class UltronService:
         seed_admin: bool = True,
         start_warmup: bool = True,
         instant_dataset: InstantDatasetEngine | None = None,
+        start_screen_watcher: bool = False,
     ) -> None:
         self.settings = settings or get_settings()
         setup_logging(self.settings.logs_dir, self.settings.ultron_log_level)
@@ -247,21 +377,40 @@ class UltronService:
             memory_manager=self.memory_manager,
             event_bus=self.event_bus,
         )
-        self.router = CommandRouter(controller=self.controller, memory_manager=self.memory_manager)
         self.instant_dataset = instant_dataset or InstantDatasetEngine(
             cache_path=self.settings.data_dir / "learned_dataset_cache.json"
         )
-        self.autonomous_manager = AutonomousManager(
-            store_path=self.settings.data_dir / "scheduled_tasks.json",
-            on_notify=self._handle_autonomous_notification,
-            on_execute_command=lambda cmd: self.process_command(cmd, source="autonomous"),
-            start_monitor=start_warmup,
+        self.instant_dataset.sanitize_cache()
+        data_root = (
+            memory_store._fallback_path.parent
+            if memory_store is not None and hasattr(memory_store, "_fallback_path")
+            else self.settings.data_dir
         )
+        tasks_path = data_root / "scheduled_tasks.json"
+        self.tutor_engine = TutorEngine(curriculum_path=data_root / "ultron_curriculum.json")
+        if hasattr(self.brain, "set_tutor_engine"):
+            self.brain.set_tutor_engine(self.tutor_engine)
+        self.autonomous_manager = AutonomousManager(
+            store_path=tasks_path,
+            on_notify=self._handle_autonomous_notification,
+            on_speak=self._speak_autonomous_alert,
+            on_execute_command=lambda cmd: self.process_command(cmd, source="autonomous"),
+            birthday_provider=self._get_birthday_info,
+            start_monitor=start_warmup,
+            memory_store=self.memory_store,
+        )
+        self.router = CommandRouter(
+            controller=self.controller,
+            memory_manager=self.memory_manager,
+            autonomous_manager=self.autonomous_manager,
+        )
+        self.google_workspace = GoogleWorkspaceService(settings=self.settings)
         self.action_agent = ActionAgent(
             controller=self.controller,
             brain=self.brain,
             autonomous_manager=self.autonomous_manager,
             on_holo_control=lambda cmd: self.broadcast({"type": "holo_control", "data": cmd}),
+            google_workspace=self.google_workspace,
         )
 
         self.tts = tts or VoiceSynthesizer(
@@ -279,30 +428,74 @@ class UltronService:
         )
 
         self._is_listening = False
+        self._is_processing = False
+        self._is_sleeping = False
+        self._last_activity_at = time.monotonic()
+        self._email_read_offer_at = 0.0
+        self._last_system_greeting_at = -1e9
         self._lock = threading.RLock()
+        self._command_lock = threading.RLock()
+        self._command_seq = 0
+        self._pending_commands = 0
         self._agents = _default_agents()
         self._activities: deque[dict[str, Any]] = deque(maxlen=40)
+        self._neural_pulses: deque[dict[str, Any]] = deque(maxlen=40)
         self._pending_approvals: dict[str, dict[str, Any]] = {}
         self._ws_clients: set[WebSocket] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
 
         self._on_summon: Callable[[], None] | None = None
         self._on_window_action: Callable[[str], Any] | None = None
+        self._on_power_state: Callable[[bool], None] | None = None
 
         self.wake_listener = WakeWordListener(
             recognizer=self.stt,
             wake_word=self.settings.ultron_wake_word,
             on_wake=self._handle_wake_triggered,
             on_command=self._handle_wake_command,
+            on_sleep=self._handle_wake_sleep,
             on_level=lambda lvl: self.broadcast({"type": "voice_level", "level": lvl}),
-            is_paused=lambda: self._is_listening or self.tts.is_speaking,
+            is_paused=lambda: self._is_listening or self._is_processing or self.tts.in_echo_cooldown(0.9),
+            is_echo=self.tts.is_echo_of_tts,
+            is_sleeping=lambda: self._is_sleeping,
+        )
+
+        self.action_predictor = ActionPredictor(memory_store=self.memory_store)
+
+        self.screen_watcher = ScreenWatcher(
+            analyze_frame=lambda prompt, img, mime: self.brain.analyze_image(prompt, img, mime_type=mime),
+            on_proposal=self._handle_screen_proposal,
+            is_paused=lambda: (
+                self._is_sleeping
+                or self._is_listening
+                or self._is_processing
+                or self.tts.is_speaking
+            ),
+            sample_interval_seconds=self.settings.ultron_screen_watch_interval_seconds,
+            pause_threshold_seconds=self.settings.ultron_screen_pause_seconds,
+            on_window_change=self._handle_window_change,
+            context_provider=self.action_predictor.format_context_for_vision,
         )
 
         self._subscribe_events()
         self.record_activity("ULTRON OS command core initialized", "system")
 
         if start_wake_listener and self.settings.ultron_wake_enabled:
+            self.stt.warm_up_whisper_async(
+                on_ready=lambda ok: self.record_activity(
+                    f"Voice engine ready ({self.stt.engine_name})" if ok else "Voice engine using Google STT fallback",
+                    "voice",
+                )
+            )
+            if self.tts.enabled:
+                threading.Thread(
+                    target=lambda: self.tts.prepare_audio("Yes, Shannu?"),
+                    daemon=True,
+                    name="ultron-tts-prewarm",
+                ).start()
             self.wake_listener.start()
+        if start_screen_watcher and self.settings.ultron_screen_watch_enabled:
+            self.screen_watcher.start()
         if start_warmup:
             self.brain.warm_up_async(on_ready=self._on_brain_warmup_complete)
 
@@ -324,14 +517,482 @@ class UltronService:
                 "data": {"title": title, "message": message, "category": category},
             }
         )
+        if category in {"birthday", "alarm", "reminder"}:
+            self.broadcast(
+                {
+                    "type": "assistant_message",
+                    "message": {
+                        "id": uuid.uuid4().hex[:8],
+                        "role": "assistant",
+                        "content": message,
+                        "badge": f"ULTRON · {category.upper()}",
+                        "provider": "autonomous",
+                        "model": category,
+                        "latency_ms": 0,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    },
+                }
+            )
+
+    def _speak_autonomous_alert(self, spoken_text: str) -> None:
+        if not self.tts.enabled or not spoken_text.strip():
+            return
+        mp3_path, spoken = self.tts.prepare_audio(spoken_text)
+        self.tts.speak_prepared_async(mp3_path, spoken)
+
+    def _emit_and_speak_reply(self, assistant_msg: dict[str, Any], extend_convo: bool = False) -> None:
+        reply_text = str(assistant_msg.get("content") or "")
+        if self.tts.enabled and reply_text.strip():
+            mp3_path, spoken = self.tts.prepare_audio(reply_text)
+            self.tts.speak_prepared_async(
+                mp3_path,
+                spoken,
+                on_playback_start=lambda: self.broadcast({"type": "assistant_message", "message": assistant_msg}),
+                on_finish=(
+                    (lambda: self.wake_listener.extend_conversation(18.0))
+                    if (extend_convo and self.wake_listener.is_running)
+                    else None
+                ),
+            )
+        else:
+            self.broadcast({"type": "voice_state", "state": "idle"})
+            self.broadcast({"type": "assistant_message", "message": assistant_msg})
+            if extend_convo and self.wake_listener.is_running:
+                self.wake_listener.extend_conversation(18.0)
+
+    def trigger_system_greeting(
+        self,
+        mode: Literal["boot", "welcome_back", "manual"] = "boot",
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Deliver a boot or welcome-back greeting with unread Gmail count and Calendar summary."""
+        now = time.monotonic()
+        with self._lock:
+            if not force and mode == "welcome_back" and (now - self._last_system_greeting_at) < 15.0:
+                return {"ok": True, "skipped": True, "reason": "debounced"}
+            self._last_system_greeting_at = now
+
+        self.touch_activity()
+        profile = self.memory_manager.get_profile()
+        briefing = self.google_workspace.build_briefing_summary(
+            operator_name=profile.operator_name or "Shannu",
+            mode=mode,
+        )
+        if briefing.get("has_unread_offer"):
+            self._email_read_offer_at = time.monotonic()
+
+        badge_map = {
+            "boot": "ULTRON · STARTUP BRIEFING",
+            "welcome_back": "ULTRON · WELCOME BACK",
+            "manual": "ULTRON · BRIEFING",
+        }
+        assistant_msg = {
+            "id": uuid.uuid4().hex[:8],
+            "role": "assistant",
+            "content": briefing["text"],
+            "badge": badge_map.get(mode, "ULTRON · BRIEFING"),
+            "provider": "google",
+            "model": mode,
+            "latency_ms": 0,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        self.record_activity(f"Delivered {mode} briefing", "system")
+        self._emit_and_speak_reply(assistant_msg, extend_convo=bool(briefing.get("has_unread_offer")))
+        return {"ok": True, "briefing": briefing, "assistant": assistant_msg}
+
+    def _broadcast_predictions(self, active_window: str = "") -> None:
+        win = active_window or str(self.screen_watcher.get_status().get("active_window") or "")
+        preds = [p.model_dump(mode="json") for p in self.action_predictor.predict_next(active_window=win, limit=3)]
+        if preds:
+            self.emit_neural_pulse(
+                "ultron_core",
+                "predictor",
+                f"Next: {str(preds[0].get('title', 'action'))[:48]}",
+                "cognition",
+                0.75,
+            )
+        self.broadcast(
+            {
+                "type": "predictions_update",
+                "predictions": preds,
+                "metrics": self.action_predictor.get_metrics(),
+            }
+        )
+
+    def _handle_window_change(self, window_title: str) -> None:
+        self.action_predictor.record_window(window_title)
+        self._broadcast_predictions(active_window=window_title)
+
+    def set_full_control(
+        self,
+        enabled: bool,
+        auto_execute_confidence: float | None = None,
+    ) -> dict[str, Any]:
+        flag = bool(enabled)
+        self.settings.ultron_full_control_auto_complete = flag
+        if auto_execute_confidence is not None:
+            self.settings.ultron_auto_execute_confidence = max(0.5, min(0.99, float(auto_execute_confidence)))
+        self.security_gate.set_policy(require_medium_approval=False, require_high_approval=not flag)
+        if flag:
+            self.settings.ultron_screen_watch_enabled = True
+        self.record_activity(
+            f"Full Control Mode -> {'ENABLED (Auto-Complete + Admin Override)' if flag else 'SUPERVISED (Permission Required)'}",
+            "security",
+        )
+        telemetry = self.get_telemetry_payload()
+        self.broadcast({"type": "telemetry", "data": telemetry})
+        return {
+            "ok": True,
+            "full_control_auto": self.settings.ultron_full_control_auto_complete,
+            "auto_execute_confidence": self.settings.ultron_auto_execute_confidence,
+            "security": telemetry["security"],
+            "predictor": telemetry["predictor"],
+        }
+
+    def _handle_screen_proposal(self, proposal: ScreenProposal) -> None:
+        sec_policy = self.security_gate.get_policy()
+        if (
+            self.settings.ultron_full_control_auto_complete
+            and sec_policy.get("full_autonomous")
+            and proposal.confidence >= self.settings.ultron_auto_execute_confidence
+            and is_safe_for_auto_execution(proposal.actions)
+        ):
+            self.record_activity(
+                f"Full Control auto-executing ({int(round(proposal.confidence * 100))}%): {proposal.suggestion_title}",
+                "vision",
+            )
+            self.resolve_screen_proposal(proposal.proposal_id, approved=True, auto_executed=True)
+            return
+
+        self.record_activity(
+            f"Screen Copilot paused detection: {proposal.suggestion_title}",
+            "vision",
+        )
+        self.broadcast({"type": "screen_proposal", "data": proposal.model_dump(mode="json")})
+        conf_pct = int(round((proposal.confidence or 0.78) * 100))
+        chat_text = (
+            f"I noticed you paused on **{proposal.active_window}** ({conf_pct}% confidence) — {proposal.explanation}\n"
+            f"Proposed: **{proposal.suggestion_title}**\n"
+            "Click **Allow & Complete** or say/type `yes` to let me finish it, or `no` to dismiss."
+        )
+        self.broadcast(
+            {
+                "type": "assistant_message",
+                "message": {
+                    "id": f"prop-{proposal.proposal_id}",
+                    "role": "assistant",
+                    "content": chat_text,
+                    "badge": "SCREEN COPILOT · PERMISSION REQUIRED",
+                    "provider": "vision",
+                    "model": "screen-copilot",
+                    "latency_ms": 0,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                },
+            }
+        )
+        if self.tts.enabled:
+            spoken = f"Hey Shannu, noticed you paused on {proposal.active_window}. Want me to {proposal.suggestion_title}? Click Allow or say yes."
+            mp3_path, clean_spoken = self.tts.prepare_audio(spoken)
+            self.tts.speak_prepared_async(mp3_path, clean_spoken)
+
+    def resolve_screen_proposal(
+        self,
+        proposal_id: str,
+        approved: bool,
+        auto_executed: bool = False,
+    ) -> dict[str, Any]:
+        proposal = self.screen_watcher.resolve_proposal(proposal_id, approved=approved)
+        if proposal is None:
+            return {"ok": False, "error": "Proposal not found or already resolved"}
+
+        action_key = proposal.action_key or proposal.suggestion_title
+
+        if not approved:
+            self.action_predictor.record_feedback(action_key, accepted=False, auto_executed=False)
+            self.broadcast(
+                {
+                    "type": "screen_proposal_resolved",
+                    "proposal_id": proposal.proposal_id,
+                    "status": "dismissed",
+                }
+            )
+            self._broadcast_predictions(active_window=proposal.active_window)
+            self.record_activity(f"Screen Copilot dismissed: {proposal.suggestion_title}", "vision")
+            return {
+                "ok": True,
+                "status": "dismissed",
+                "proposal": proposal.model_dump(mode="json"),
+            }
+
+        ui_tools = {
+            "type_text",
+            "press_key",
+            "press_hotkey",
+            "mouse_click",
+            "click_at_percent",
+            "mouse_drag",
+            "mouse_move",
+            "mouse_scroll",
+            "browser_control",
+        }
+        if proposal.active_window and proposal.actions:
+            first_tool = str(proposal.actions[0].get("tool", "")).strip().lower()
+            if first_tool in ui_tools:
+                try:
+                    self.controller.focus_window(proposal.active_window)
+                    time.sleep(0.35)
+                except Exception:
+                    pass
+
+        results = []
+        for item in proposal.actions:
+            tool = str(item.get("tool", "")).strip()
+            args = item.get("args") if isinstance(item.get("args"), dict) else {}
+            if tool:
+                results.append(self.action_agent.execute_tool(tool, args))
+
+        all_ok = bool(results) and all(r.success for r in results)
+        proposal.status = "executed" if all_ok else "failed"
+        self.action_predictor.record_action(
+            action_key=action_key,
+            title=proposal.suggestion_title,
+            actions=proposal.actions,
+            context_window=proposal.active_window,
+        )
+        self.action_predictor.record_feedback(action_key, accepted=True, auto_executed=auto_executed)
+        self.broadcast(
+            {
+                "type": "screen_proposal_resolved",
+                "proposal_id": proposal.proposal_id,
+                "status": proposal.status,
+            }
+        )
+        self._broadcast_predictions(active_window=proposal.active_window)
+        summary_lines = ActionAgent.format_results_for_user(results) or "Action completed."
+        conf_pct = int(round((proposal.confidence or 0.78) * 100))
+        if auto_executed:
+            reply_text = f"Auto-completed **{proposal.suggestion_title}** ({conf_pct}% confidence):\n{summary_lines}"
+            badge = "SCREEN COPILOT · AUTO-EXECUTED" if all_ok else "SCREEN COPILOT · PARTIAL"
+        else:
+            reply_text = f"Completed **{proposal.suggestion_title}**:\n{summary_lines}"
+            badge = "SCREEN COPILOT · COMPLETED" if all_ok else "SCREEN COPILOT · PARTIAL"
+        self.record_activity(f"Screen Copilot {proposal.status}: {proposal.suggestion_title}", "vision")
+        assistant_msg = {
+            "id": uuid.uuid4().hex[:8],
+            "role": "assistant",
+            "content": reply_text,
+            "badge": badge,
+            "provider": "vision",
+            "model": "screen-copilot",
+            "latency_ms": 0,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        self.broadcast({"type": "assistant_message", "message": assistant_msg})
+        if self.tts.enabled:
+            mp3_path, clean_spoken = self.tts.prepare_audio(f"Done, Shannu. {proposal.suggestion_title}.")
+            self.tts.speak_prepared_async(mp3_path, clean_spoken)
+        return {
+            "ok": True,
+            "status": proposal.status,
+            "auto_executed": auto_executed,
+            "results": [r.model_dump() for r in results],
+            "proposal": proposal.model_dump(mode="json"),
+            "assistant": assistant_msg,
+        }
+
+    def execute_prediction(self, prediction_id: str) -> dict[str, Any]:
+        pred = self.action_predictor.get_prediction(prediction_id)
+        if pred is None:
+            return {"ok": False, "error": "Prediction expired or not found"}
+
+        results = []
+        for item in pred.actions:
+            tool = str(item.get("tool", "")).strip()
+            args = item.get("args") if isinstance(item.get("args"), dict) else {}
+            if tool:
+                results.append(self.action_agent.execute_tool(tool, args))
+
+        all_ok = bool(results) and all(r.success for r in results)
+        win = str(self.screen_watcher.get_status().get("active_window") or "")
+        self.action_predictor.record_action(
+            action_key=pred.action_key,
+            title=pred.title,
+            actions=pred.actions,
+            context_window=win,
+        )
+        self.action_predictor.record_feedback(pred.action_key, accepted=True, auto_executed=False)
+        self.emit_neural_pulse("predictor", "action_agent", f"Executing {pred.title[:48]}", "execution", 1.15)
+        self._broadcast_predictions(active_window=win)
+
+        summary_lines = ActionAgent.format_results_for_user(results) or "Action completed."
+        reply_text = f"Executed predicted action **{pred.title}**:\n{summary_lines}"
+        assistant_msg = {
+            "id": uuid.uuid4().hex[:8],
+            "role": "assistant",
+            "content": reply_text,
+            "badge": "PREDICTOR · EXECUTED" if all_ok else "PREDICTOR · PARTIAL",
+            "provider": "predictor",
+            "model": pred.source,
+            "latency_ms": 0,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        self.broadcast({"type": "assistant_message", "message": assistant_msg})
+        self.record_activity(f"Executed predicted action: {pred.title}", "automation")
+        return {
+            "ok": all_ok,
+            "prediction": pred.model_dump(mode="json"),
+            "results": [r.model_dump() for r in results],
+            "assistant": assistant_msg,
+        }
+
+    def execute_tutor_skill(self, skill_id: str) -> dict[str, Any]:
+        skill = self.tutor_engine.get_skill(skill_id)
+        if skill is None:
+            return {"ok": False, "error": "Skill not found"}
+
+        self.emit_neural_pulse("ultron_core", "action_agent", f"Skill: {skill.name}", "execution", 1.2)
+        results = []
+        for item in skill.actions:
+            tool = str(item.get("tool", "")).strip()
+            args = item.get("args") if isinstance(item.get("args"), dict) else {}
+            if tool:
+                dst = "google_workspace" if ("gmail" in tool or "calendar" in tool) else "os_control"
+                res = self.action_agent.execute_tool(tool, args)
+                results.append(res)
+                self.emit_neural_pulse("action_agent", dst, tool[:48], "execution", 1.0 if res.success else 0.7)
+
+        all_ok = bool(results) and all(r.success for r in results)
+        updated_skill = self.tutor_engine.record_skill_run(skill.id) or skill
+        win = str(self.screen_watcher.get_status().get("active_window") or "")
+        self.action_predictor.record_action(
+            action_key=f"tutor_{skill.id}",
+            title=skill.name,
+            actions=skill.actions,
+            context_window=win,
+        )
+        self._broadcast_predictions(active_window=win)
+
+        outcomes = ActionAgent.format_results_for_user(results) or "Done, Shannu."
+        reply_text = (
+            f"{skill.spoken_reply}\n\n{outcomes}"
+            if (skill.spoken_reply and outcomes)
+            else (skill.spoken_reply or outcomes)
+        )
+        assistant_msg = {
+            "id": uuid.uuid4().hex[:8],
+            "role": "assistant",
+            "content": reply_text,
+            "badge": f"TUTOR SKILL · {skill.name.upper()}" if all_ok else f"TUTOR SKILL · PARTIAL",
+            "provider": "tutor",
+            "model": skill.id,
+            "latency_ms": 0,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        self.record_activity(f"Ran taught skill: {skill.name}", "automation")
+        self._emit_and_speak_reply(assistant_msg, extend_convo=False)
+        return {
+            "ok": all_ok,
+            "skill": updated_skill.model_dump(mode="json"),
+            "results": [r.model_dump() for r in results],
+            "assistant": assistant_msg,
+        }
+
+    def _get_birthday_info(self) -> tuple[str, str, str] | None:
+        bday = self.memory_manager.get_birthday()
+        if bday is None:
+            return None
+        mm_dd, pretty = bday
+        profile = self.memory_manager.get_profile()
+        return mm_dd, pretty, profile.operator_name or "Shannu"
+
+    @property
+    def is_sleeping(self) -> bool:
+        return self._is_sleeping
+
+    def touch_activity(self) -> None:
+        self._last_activity_at = time.monotonic()
 
     def attach_shell_callbacks(
         self,
         on_summon: Callable[[], None] | None = None,
         on_window_action: Callable[[str], Any] | None = None,
+        on_power_state: Callable[[bool], None] | None = None,
     ) -> None:
         self._on_summon = on_summon
         self._on_window_action = on_window_action
+        self._on_power_state = on_power_state
+
+    def enter_sleep_mode(self, reason: str = "manual", speak: bool = False) -> dict[str, Any]:
+        """Scale down ULTRON CPU/GPU/RAM into low-power sleep while listening for 'wake up'."""
+        with self._lock:
+            already = self._is_sleeping
+            self._is_sleeping = True
+
+        self.wake_listener.exit_conversation()
+        if not already:
+            self.brain.unload_local_model_async()
+            self.tts._phrase_cache.clear()
+            self.record_activity(f"Scaled down into low-power sleep ({reason})", "system")
+
+        self.broadcast({"type": "power_state", "sleeping": True, "reason": reason})
+        self.broadcast({"type": "voice_state", "state": "sleeping"})
+
+        def _finalize_sleep() -> None:
+            if self._is_sleeping:
+                if self._on_power_state is not None:
+                    self._on_power_state(True)
+                _trim_process_memory()
+
+        if speak and self.tts.enabled and not already:
+            mp3_path, spoken = self.tts.prepare_audio(
+                "Going into low-power sleep, Shannu. Say wake up whenever you need me."
+            )
+            self.tts.speak_prepared_async(mp3_path, spoken, on_finish=_finalize_sleep)
+        else:
+            _finalize_sleep()
+
+        return {"ok": True, "sleeping": True, "reason": reason}
+
+    def wake_from_sleep(self, source: str = "wake_word", announce: bool = False) -> bool:
+        """Resume active ULTRON HUD, animations, and voice interaction from sleep."""
+        self.touch_activity()
+        with self._lock:
+            was_sleeping = self._is_sleeping
+            self._is_sleeping = False
+
+        if self._on_power_state is not None:
+            self._on_power_state(False)
+        if not was_sleeping:
+            return False
+
+        self.broadcast({"type": "power_state", "sleeping": False, "reason": source})
+        self.broadcast({"type": "voice_state", "state": "idle"})
+        self.record_activity(f"Woke up from low-power sleep ({source})", "system")
+
+        if self.brain.active_preference != "ollama" and self.settings.gemini_api_key:
+            self.brain.warm_up_async(on_ready=self._on_brain_warmup_complete)
+
+        if announce and self.tts.enabled:
+            mp3_path, spoken = self.tts.prepare_audio("I'm awake, Shannu! What's up?")
+            self.tts.speak_prepared_async(mp3_path, spoken)
+        return True
+
+    def check_idle_sleep(self) -> bool:
+        """Auto-sleep ULTRON after sustained inactivity so laptop CPU/RAM/charging stay light."""
+        idle_limit = int(getattr(self.settings, "ultron_idle_sleep_seconds", 180) or 0)
+        if idle_limit <= 0 or self._is_sleeping:
+            return False
+        if (
+            self._is_listening
+            or self._is_processing
+            or self.tts.is_speaking
+            or self.wake_listener.in_conversation
+        ):
+            return False
+        if (time.monotonic() - self._last_activity_at) < idle_limit:
+            return False
+        self.enter_sleep_mode(reason="inactivity", speak=False)
+        return True
 
     def set_event_loop(self, loop: asyncio.AbstractEventLoop | None) -> None:
         self._loop = loop
@@ -362,6 +1023,29 @@ class UltronService:
         ):
             self.event_bus.subscribe(ev_type, _on_event)
 
+    def emit_neural_pulse(
+        self,
+        source: str,
+        target: str,
+        label: str = "",
+        kind: str = "signal",
+        intensity: float = 1.0,
+    ) -> dict[str, Any]:
+        """Record and broadcast a live synaptic pulse between two neural schema nodes."""
+        pulse = {
+            "id": uuid.uuid4().hex[:8],
+            "source": str(source),
+            "target": str(target),
+            "label": str(label)[:90],
+            "kind": str(kind),
+            "intensity": max(0.2, min(1.5, float(intensity))),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        with self._lock:
+            self._neural_pulses.appendleft(pulse)
+        self.broadcast({"type": "neural_pulse", "pulse": pulse})
+        return pulse
+
     def record_activity(self, text: str, category: str = "system") -> dict[str, Any]:
         entry = {
             "id": uuid.uuid4().hex[:8],
@@ -372,6 +1056,17 @@ class UltronService:
         with self._lock:
             self._activities.appendleft(entry)
         self.broadcast({"type": "activity", "activity": entry})
+        pathway_map = {
+            "voice": ("voice_io", "ultron_core", "sensory"),
+            "memory": ("ultron_core", "memory_graph", "memory"),
+            "vision": ("screen_copilot", "ultron_core", "sensory"),
+            "automation": ("action_agent", "os_control", "execution"),
+            "brain": ("ultron_core", "llm_brain", "cognition"),
+            "google": ("google_workspace", "ultron_core", "sensory"),
+            "security": ("action_agent", "security_gate", "security"),
+        }
+        src, dst, kind = pathway_map.get(str(category).lower(), ("ultron_core", "autonomous_tasks", "signal"))
+        self.emit_neural_pulse(src, dst, text[:72], kind, 0.85)
         return entry
 
     def broadcast(self, payload: dict[str, Any]) -> None:
@@ -410,6 +1105,7 @@ class UltronService:
         with self._lock:
             self._pending_approvals[request_id] = {"request": request, "event": event, "approved": False}
 
+        self.emit_neural_pulse("action_agent", "security_gate", f"Verify {request.action_name}", "security", 1.25)
         self.broadcast(
             {
                 "type": "security_request",
@@ -437,15 +1133,24 @@ class UltronService:
             return True
 
     def _handle_wake_triggered(self) -> None:
+        was_sleeping = self.wake_from_sleep(source="wake_word", announce=False)
         if self._on_summon is not None:
             self._on_summon()
         self.broadcast({"type": "summon", "reason": "wake_word"})
-        self.record_activity("Wake word detected ('Hey Ultron')", "voice")
+        self.record_activity(
+            "Woke from sleep via voice" if was_sleeping else "Wake word detected ('Hey Ultron')",
+            "voice",
+        )
         if self.tts.enabled:
-            mp3_path, spoken = self.tts.prepare_audio("Yes?")
+            greet_line = "I'm awake, Shannu! What's up?" if was_sleeping else "Yes, Shannu?"
+            mp3_path, spoken = self.tts.prepare_audio(greet_line)
             self.tts.speak_prepared_async(mp3_path, spoken)
 
+    def _handle_wake_sleep(self) -> None:
+        self.enter_sleep_mode(reason="voice", speak=True)
+
     def _handle_wake_command(self, command_text: str) -> None:
+        self.wake_from_sleep(source="wake_command", announce=False)
         if self._on_summon is not None:
             self._on_summon()
         self.broadcast({"type": "summon", "reason": "wake_command"})
@@ -455,6 +1160,7 @@ class UltronService:
     def trigger_listen_once(self) -> None:
         if self._is_listening:
             return
+        self.wake_from_sleep(source="mic", announce=False)
         self._is_listening = True
         self.tts.stop()
 
@@ -467,8 +1173,9 @@ class UltronService:
                     silence_duration=1.0,
                     on_level=lambda lvl: self.broadcast({"type": "voice_level", "level": lvl}),
                 )
-                if result.text:
+                if result.text and not self.tts.is_echo_of_tts(result.text):
                     self.broadcast({"type": "transcript", "text": result.text})
+                    self.wake_listener.extend_conversation(18.0)
                     self.process_command(result.text, source="voice")
                 elif result.error:
                     self.broadcast(
@@ -503,6 +1210,97 @@ class UltronService:
         if not cleaned:
             return {"ok": False, "error": "Empty message"}
 
+        with self._lock:
+            self._command_seq += 1
+            my_seq = self._command_seq
+            self._pending_commands += 1
+            self._is_processing = True
+
+        # Cut off previous spoken response immediately when the user sends a new request
+        if source in {"chat", "ui", "voice"}:
+            self.tts.stop()
+
+        try:
+            with self._command_lock:
+                return self._process_command_inner(
+                    cleaned=cleaned,
+                    attachment_name=attachment_name,
+                    attachment_text=attachment_text,
+                    agent_id=agent_id,
+                    source=source,
+                    command_seq=my_seq,
+                )
+        finally:
+            with self._lock:
+                self._pending_commands = max(0, self._pending_commands - 1)
+                self._is_processing = self._pending_commands > 0
+
+    def _process_command_inner(
+        self,
+        cleaned: str,
+        attachment_name: str | None = None,
+        attachment_text: str | None = None,
+        agent_id: str | None = None,
+        source: str = "chat",
+        command_seq: int | None = None,
+    ) -> dict[str, Any]:
+        self.touch_activity()
+        lower_clean = cleaned.lower().rstrip(".!?")
+
+        def _should_speak_current(extra_guard: bool = True) -> bool:
+            if not extra_guard or not self.tts.enabled:
+                return False
+            if command_seq is None:
+                return True
+            with self._lock:
+                return command_seq == self._command_seq
+
+        if self._is_sleeping and lower_clean in {
+            "wake up",
+            "wake up ultron",
+            "ultron wake up",
+            "get up",
+            "get up ultron",
+            "i am back",
+            "im back",
+            "i'm back",
+        }:
+            self.wake_from_sleep(source=source, announce=False)
+            if self._on_summon is not None:
+                self._on_summon()
+            reply_text = "I'm awake, Shannu! Ready whenever you are."
+            user_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "user",
+                "content": cleaned,
+                "source": source,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "POWER · AWAKE",
+                "provider": "power",
+                "model": "eco-wake",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self.broadcast({"type": "user_message", "message": user_msg})
+            if _should_speak_current():
+                mp3_path, spoken = self.tts.prepare_audio(reply_text)
+                self.tts.speak_prepared_async(
+                    mp3_path,
+                    spoken,
+                    on_playback_start=lambda: self.broadcast({"type": "assistant_message", "message": assistant_msg}),
+                )
+            else:
+                self.broadcast({"type": "assistant_message", "message": assistant_msg})
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        if self._is_sleeping:
+            self.wake_from_sleep(source=source, announce=False)
+
         display_user = f"{cleaned}\n[Attachment: {attachment_name}]" if attachment_name else cleaned
         user_msg = {
             "id": uuid.uuid4().hex[:8],
@@ -513,8 +1311,48 @@ class UltronService:
         }
         self.broadcast({"type": "user_message", "message": user_msg})
         self.broadcast({"type": "voice_state", "state": "thinking"})
+        self.emit_neural_pulse(
+            "voice_io" if source == "voice" else "ultron_core",
+            "ultron_core" if source == "voice" else "llm_brain",
+            cleaned[:64],
+            "sensory" if source == "voice" else "cognition",
+            0.95,
+        )
 
-        lower_clean = cleaned.lower().rstrip(".!?")
+        if lower_clean in {
+            "go to sleep",
+            "go to sleep ultron",
+            "sleep ultron",
+            "ultron sleep",
+            "sleep mode",
+            "eco mode",
+            "take a nap",
+            "take rest",
+        }:
+            reply_text = "Going into low-power sleep, Shannu. Say 'wake up' whenever you need me."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "POWER · ECO SLEEP",
+                "provider": "power",
+                "model": "eco-sleep",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            if _should_speak_current():
+                mp3_path, spoken = self.tts.prepare_audio(reply_text)
+                self.tts.speak_prepared_async(
+                    mp3_path,
+                    spoken,
+                    on_playback_start=lambda: self.broadcast({"type": "assistant_message", "message": assistant_msg}),
+                    on_finish=lambda: self.enter_sleep_mode(reason=source, speak=False),
+                )
+            else:
+                self.broadcast({"type": "assistant_message", "message": assistant_msg})
+                self.enter_sleep_mode(reason=source, speak=False)
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
         if lower_clean in {"stop talking", "be quiet", "silence", "pause speaking", "wait a second"}:
             self.tts.stop()
             reply_text = "Paused, Shannu. Say 'continue' whenever you want me to finish."
@@ -543,7 +1381,7 @@ class UltronService:
                 "latency_ms": 0,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            if self.tts.enabled:
+            if _should_speak_current():
                 mp3_path, spoken = self.tts.prepare_audio(resumed)
                 self.tts.speak_prepared_async(
                     mp3_path,
@@ -553,6 +1391,402 @@ class UltronService:
             else:
                 self.broadcast({"type": "assistant_message", "message": assistant_msg})
             return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        pending_prop = self.screen_watcher.get_pending_proposal()
+        if pending_prop is not None:
+            norm_reply = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", lower_clean)).strip()
+            if norm_reply in {
+                "yes",
+                "yeah",
+                "yep",
+                "ok",
+                "okay",
+                "approve",
+                "go ahead",
+                "do it",
+                "complete it",
+                "yes do it",
+                "yes go ahead",
+                "yes please",
+                "allow",
+                "proceed",
+            }:
+                resolved = self.resolve_screen_proposal(pending_prop.proposal_id, approved=True)
+                self.broadcast({"type": "voice_state", "state": "idle"})
+                return {"ok": True, "user": user_msg, **resolved}
+            if norm_reply in {
+                "no",
+                "nope",
+                "cancel",
+                "dismiss",
+                "skip",
+                "not now",
+                "ignore",
+                "deny",
+                "no skip",
+                "no thanks",
+            }:
+                resolved = self.resolve_screen_proposal(pending_prop.proposal_id, approved=False)
+                reply_text = "Got it, Shannu — I've dismissed that suggestion and won't touch it."
+                assistant_msg = {
+                    "id": uuid.uuid4().hex[:8],
+                    "role": "assistant",
+                    "content": reply_text,
+                    "badge": "SCREEN COPILOT · DISMISSED",
+                    "provider": "vision",
+                    "model": "screen-copilot",
+                    "latency_ms": 0,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+                self.broadcast({"type": "voice_state", "state": "idle"})
+                self.broadcast({"type": "assistant_message", "message": assistant_msg})
+                return {"ok": True, "user": user_msg, "assistant": assistant_msg, **resolved}
+
+        norm_cmd = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", lower_clean)).strip()
+
+        if (
+            norm_cmd
+            in {
+                "read",
+                "read them",
+                "read it",
+                "read titles",
+                "read the titles",
+                "yes read",
+                "yes read them",
+                "read email titles",
+            }
+            and (time.monotonic() - self._email_read_offer_at) <= 300.0
+        ):
+            cached_status = self.google_workspace.get_status()
+            if cached_status.get("cached_emails_count", 0) > 0:
+                reply_text = self.google_workspace.format_email_titles(limit=6)
+            else:
+                count, emails, err = self.google_workspace.fetch_unread_emails(limit=6, force_refresh=True)
+                reply_text = err if err else self.google_workspace.format_email_titles(emails=emails, total_count=count, limit=6)
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "GMAIL · UNREAD TITLES",
+                "provider": "google",
+                "model": "gmail-imap",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        if norm_cmd in {
+            "open neural schema",
+            "show neural schema",
+            "open neural map",
+            "show neural map",
+            "neural schema",
+        }:
+            self.broadcast({"type": "navigate", "page": "neural"})
+            self.emit_neural_pulse("ultron_core", "llm_brain", "Neural Schema HUD opened", "cognition", 1.15)
+            reply_text = "Opening the live Neural Schema map, Shannu."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "HUD · NEURAL SCHEMA",
+                "provider": "hud",
+                "model": "neural-schema",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        taught_rule = None if attachment_text else self.tutor_engine.parse_teach_command(cleaned)
+        if taught_rule is not None:
+            t_title, t_rule, t_cat = taught_rule
+            lesson = self.tutor_engine.add_lesson(
+                title=t_title,
+                rule=t_rule,
+                category=t_cat,
+                priority=5,
+                source="shannu",
+            )
+            self.emit_neural_pulse("ultron_core", "memory_graph", f"Learned lesson: {lesson.title}", "memory", 1.15)
+            self.record_activity(f"Tutor lesson memorized: {lesson.title}", "memory")
+            reply_text = f"Locked in, Shannu! I've permanently learned that rule ({lesson.category.upper()}): {lesson.rule}"
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "TUTOR · LESSON LEARNED",
+                "provider": "tutor",
+                "model": lesson.id,
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "lesson": lesson.model_dump(mode="json")}
+
+        if norm_cmd in {"open tutor", "open tutor studio", "show tutor", "tutor studio"}:
+            self.broadcast({"type": "navigate", "page": "tutor"})
+            self.emit_neural_pulse("ultron_core", "llm_brain", "Tutor Studio opened", "cognition", 1.1)
+            reply_text = "Opening Tutor Studio, Shannu."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "HUD · TUTOR STUDIO",
+                "provider": "hud",
+                "model": "tutor-studio",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        if norm_cmd in {"run tutor audit", "tutor audit", "grade ultron", "check ultron mastery"}:
+            audit = self.tutor_engine.run_mastery_audit(self)
+            recs = "\n".join(f"- {r}" for r in audit.recommendations)
+            reply_text = (
+                f"Antigravity Mastery Audit complete, Shannu: **{audit.score}/100 (Grade {audit.grade})** — "
+                f"{audit.active_lessons} lessons & {audit.active_skills} skills active"
+                + (f", purged {audit.sanitized_cache_entries} stale cache entries." if audit.sanitized_cache_entries else ".")
+            )
+            if recs:
+                reply_text += f"\n\nRecommendations:\n{recs}"
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "TUTOR · MASTERY AUDIT",
+                "provider": "tutor",
+                "model": f"grade-{audit.grade}",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "audit": audit.model_dump(mode="json")}
+
+        if norm_cmd in {
+            "read my emails",
+            "read my email",
+            "read new emails",
+            "read unread emails",
+            "read email titles",
+            "show my emails",
+            "what are my new emails",
+            "read my gmail",
+        }:
+            count, emails, err = self.google_workspace.fetch_unread_emails(limit=6, force_refresh=True)
+            reply_text = err if err else self.google_workspace.format_email_titles(emails=emails, total_count=count, limit=6)
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "GMAIL · UNREAD TITLES",
+                "provider": "google",
+                "model": "gmail-imap",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        if norm_cmd in {
+            "check my gmail",
+            "check gmail",
+            "check my email",
+            "check my emails",
+            "how many new emails",
+            "how many new emails do i have",
+            "how many unread emails",
+            "any new emails",
+            "do i have any new emails",
+        }:
+            count, emails, err = self.google_workspace.fetch_unread_emails(limit=6, force_refresh=True)
+            if err:
+                reply_text = err
+            elif count > 0:
+                self._email_read_offer_at = time.monotonic()
+                noun = "email" if count == 1 else "emails"
+                reply_text = (
+                    f"You have {count} new unread {noun} in your Gmail, Shannu. "
+                    "Say 'read' and I'll read out the titles."
+                )
+            else:
+                reply_text = "Your Gmail inbox is clear — no new unread emails, Shannu."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "GMAIL · INBOX",
+                "provider": "google",
+                "model": "gmail-imap",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice" or count > 0))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        if norm_cmd in {
+            "check my calendar",
+            "check calendar",
+            "show my calendar",
+            "my calendar",
+            "what s on my calendar",
+            "whats on my calendar",
+            "what is on my calendar",
+            "my schedule",
+            "my schedule today",
+            "upcoming events",
+            "events today",
+        }:
+            events, err = self.google_workspace.fetch_calendar_events(hours_ahead=24, force_refresh=True)
+            reply_text = err if err else self.google_workspace.format_calendar_summary(events=events)
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "GOOGLE CALENDAR",
+                "provider": "google",
+                "model": "calendar",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        if lower_clean in {
+            "watch my screen",
+            "start watching my screen",
+            "enable screen watch",
+            "turn on screen watch",
+            "allow screen watch",
+        }:
+            self.settings.ultron_screen_watch_enabled = True
+            self.screen_watcher.start()
+            self.broadcast({"type": "telemetry", "data": self.get_telemetry_payload()})
+            reply_text = (
+                "Live Screen Copilot is now active, Shannu. I'll watch your screen and ask your "
+                "permission whenever you pause mid-task so I can complete it for you."
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "SCREEN COPILOT · ACTIVE",
+                "provider": "vision",
+                "model": "screen-copilot",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self.broadcast({"type": "voice_state", "state": "idle"})
+            self.broadcast({"type": "assistant_message", "message": assistant_msg})
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        if lower_clean in {
+            "stop watching my screen",
+            "disable screen watch",
+            "turn off screen watch",
+            "pause screen watch",
+        }:
+            self.settings.ultron_screen_watch_enabled = False
+            self.screen_watcher.stop()
+            self.broadcast({"type": "telemetry", "data": self.get_telemetry_payload()})
+            reply_text = "Live Screen Copilot paused, Shannu. Say 'watch my screen' anytime to re-enable it."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "SCREEN COPILOT · PAUSED",
+                "provider": "vision",
+                "model": "screen-copilot",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self.broadcast({"type": "voice_state", "state": "idle"})
+            self.broadcast({"type": "assistant_message", "message": assistant_msg})
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg}
+
+        if lower_clean in {
+            "take full control",
+            "enable full control",
+            "full control mode",
+            "autonomous control",
+        }:
+            state = self.set_full_control(True)
+            reply_text = (
+                "Full Control Mode engaged, Shannu. I'll auto-complete high-confidence screen actions "
+                f"(>={int(round(self.settings.ultron_auto_execute_confidence * 100))}%) and run Windows commands autonomously. "
+                "Destructive operations and sensitive windows remain strictly protected."
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "CONTROL · FULL AUTONOMOUS",
+                "provider": "security",
+                "model": "full-control",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self.broadcast({"type": "voice_state", "state": "idle"})
+            self.broadcast({"type": "assistant_message", "message": assistant_msg})
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, **state}
+
+        if lower_clean in {
+            "stop full control",
+            "disable full control",
+            "supervised mode",
+            "pause full control",
+            "stop taking control",
+        }:
+            state = self.set_full_control(False)
+            reply_text = "Switched back to Supervised Mode, Shannu. I'll ask your permission before completing screen tasks or running high-risk actions."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "CONTROL · SUPERVISED",
+                "provider": "security",
+                "model": "supervised",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self.broadcast({"type": "voice_state", "state": "idle"})
+            self.broadcast({"type": "assistant_message", "message": assistant_msg})
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, **state}
+
+        if lower_clean in {
+            "predict my next action",
+            "what will i do next",
+            "what should i do next",
+            "next action predictions",
+        }:
+            win = str(self.screen_watcher.get_status().get("active_window") or "")
+            preds = self.action_predictor.predict_next(active_window=win, limit=3)
+            lines = [
+                f"{idx}. **{p.title}** ({int(round(p.confidence * 100))}%) — {p.reason}"
+                for idx, p in enumerate(preds, start=1)
+            ]
+            reply_text = "Here are my top next-action predictions for you, Shannu:\n" + "\n".join(lines)
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "PREDICTOR · LIVE",
+                "provider": "predictor",
+                "model": "markov-habit",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self.broadcast({"type": "voice_state", "state": "idle"})
+            self.broadcast({"type": "assistant_message", "message": assistant_msg})
+            return {
+                "ok": True,
+                "user": user_msg,
+                "assistant": assistant_msg,
+                "predictions": [p.model_dump(mode="json") for p in preds],
+            }
 
         mem_updates = self.memory_manager.extract_and_store(cleaned)
         if mem_updates:
@@ -567,14 +1801,31 @@ class UltronService:
             if agent is not None:
                 prompt = f"[Active Specialized Agent: {agent['name']}]\n{prompt}"
 
+        matched_skill = None if (attachment_text or agent_id) else self.tutor_engine.match_skill(cleaned)
+        if matched_skill is not None:
+            skill_res = self.execute_tutor_skill(matched_skill.id)
+            return {
+                "ok": skill_res["ok"],
+                "user": user_msg,
+                "assistant": skill_res["assistant"],
+                "skill": skill_res["skill"],
+                "results": skill_res["results"],
+            }
+
+        failed_router_hint = ""
         action_result = None if attachment_text else self.router.try_execute(cleaned)
+        if action_result is not None and not action_result.success and action_result.approved:
+            failed_router_hint = action_result.message
+            action_result = None
         switched_personality_id = None if (attachment_text or action_result is not None) else match_personality_switch_command(cleaned)
         dataset_match = None
         if switched_personality_id is None and action_result is None and not attachment_text and not agent_id:
             profile = self.memory_manager.get_profile()
             snap = get_system_snapshot()
+            bday = self.memory_manager.get_birthday()
             ds_ctx = {
                 "admin_name": profile.operator_name or "Shannu",
+                "birthday": bday[1] if bday is not None else "",
                 "cpu": int(round(snap.cpu_percent)),
                 "ram": int(round(snap.ram_percent)),
                 "battery": f"{snap.battery_percent}%" if snap.battery_percent is not None else "AC",
@@ -585,6 +1836,8 @@ class UltronService:
                 warmup_state=self.brain.warmup_state,
                 context=ds_ctx,
             )
+
+        bday_update = next((u for u in mem_updates if "Birthday locked in" in u), None)
 
         fast_tts_cache_only = False
         if switched_personality_id is not None:
@@ -602,6 +1855,25 @@ class UltronService:
             provider = "os_control"
             model = "windows"
             latency_ms = 0
+            if action_result.success:
+                win = str(self.screen_watcher.get_status().get("active_window") or "")
+                self.action_predictor.record_action(
+                    action_key=f"cmd_{action_result.action_name}",
+                    title=cleaned[:64],
+                    actions=[{"tool": action_result.action_name, "args": dict(action_result.data or {})}],
+                    context_window=win,
+                )
+                self._broadcast_predictions(active_window=win)
+        elif bday_update is not None and not attachment_text:
+            profile = self.memory_manager.get_profile()
+            reply_text = (
+                f"Done, {profile.operator_name or 'Shannu'}! {bday_update} "
+                "I've saved it permanently—I won't miss wishing you first at midnight."
+            )
+            badge = "MEMORY · BIRTHDAY"
+            provider = "memory"
+            model = "birthday"
+            latency_ms = 0
         elif dataset_match is not None:
             reply_text = dataset_match.reply
             if mem_updates:
@@ -618,9 +1890,35 @@ class UltronService:
             provider = dataset_match.source
             model = dataset_match.intent_id
             latency_ms = 0
-            fast_tts_cache_only = self.brain.warmup_state in {"warming", "dataset_only"}
+            # Keep ULTRON's neural bass voice active consistently rather than dropping to SAPI while warming
+            fast_tts_cache_only = False
         else:
-            response = self.brain.think(prompt, include_telemetry=True, include_tools=True)
+            llm_prompt = prompt
+            if failed_router_hint:
+                llm_prompt = (
+                    f"{prompt}\n\n"
+                    f"[System note: A direct OS shortcut could not find a local match ({failed_router_hint}). "
+                    "Interpret Shannu's real intent and execute the appropriate tool(s).]"
+                )
+            if self.screen_watcher.is_running:
+                watcher_state = self.screen_watcher.get_status()
+                win = str(watcher_state.get("active_window") or "").strip()
+                last_obs = str(watcher_state.get("last_summary") or "").strip()
+                if win:
+                    screen_ctx = f"[Live Screen Context: Active window='{win}'"
+                    if last_obs:
+                        screen_ctx += f", Last observed='{last_obs}'"
+                    screen_ctx += "]"
+                    llm_prompt = f"{llm_prompt}\n\n{screen_ctx}"
+
+            self.emit_neural_pulse("memory_graph", "llm_brain", "Context & memory recall", "memory", 0.85)
+            self.emit_neural_pulse("ultron_core", "llm_brain", cleaned[:60], "cognition", 1.0)
+            response = self.brain.think(
+                llm_prompt,
+                include_telemetry=True,
+                include_tools=True,
+                record_history=False,
+            )
             reply_text = response.text
             badge = f"{response.provider.upper()} · {response.model} · {response.latency_ms}ms"
             if response.fallback_used:
@@ -630,38 +1928,88 @@ class UltronService:
             latency_ms = response.latency_ms
 
             summary_has_actions = False
+            last_action_results: list[Any] = []
+            executed_tool_specs: list[dict[str, Any]] = []
             if response.provider != "offline":
+                max_agent_steps = 5
                 current_reply = response.text
-                for step_idx in range(3):
+                loop_messages: list[ChatMessage] = [ChatMessage(role="user", content=llm_prompt)]
+                failed_signatures: set[str] = set()
+
+                for step_idx in range(max_agent_steps):
+                    _, step_actions = self.action_agent.extract_actions(current_reply)
+                    step_sigs = [
+                        f"{str(a.get('tool', '')).lower()}:{json.dumps(a.get('args') or {}, sort_keys=True)}"
+                        for a in step_actions
+                    ]
                     summary = self.action_agent.run_response_actions(current_reply)
                     if not summary.results:
-                        reply_text = summary.clean_text or current_reply
+                        reply_text = summary.clean_text or strip_action_markup(current_reply)
                         break
+
+                    last_action_results.extend(summary.results)
+                    self.emit_neural_pulse(
+                        "llm_brain",
+                        "action_agent",
+                        f"{len(summary.results)} tool call(s)",
+                        "execution",
+                        1.1,
+                    )
+                    for spec, res in zip(step_actions, summary.results):
+                        tool_name = str(spec.get("tool") or "")
+                        dst_node = "google_workspace" if ("gmail" in tool_name or "calendar" in tool_name) else "os_control"
+                        self.emit_neural_pulse("action_agent", dst_node, tool_name[:48], "execution", 1.0 if res.success else 0.7)
+                        if res.success:
+                            executed_tool_specs.append(
+                                {"tool": tool_name, "args": spec.get("args") or {}}
+                            )
                     summary_has_actions = True
                     if "OS ACTION" not in badge:
                         badge += " · OS ACTION"
-                    if summary.needs_followup and step_idx < 2:
+
+                    repeated_failure = False
+                    for res, sig in zip(summary.results, step_sigs):
+                        if not res.success and res.approved:
+                            if sig in failed_signatures:
+                                repeated_failure = True
+                            else:
+                                failed_signatures.add(sig)
+
+                    if summary.needs_followup and step_idx < max_agent_steps - 1 and not repeated_failure:
                         tool_report = ActionAgent.format_results_for_brain(summary.results)
+                        loop_messages.append(ChatMessage(role="assistant", content=current_reply))
                         followup_prompt = (
                             f"Shannu asked: {cleaned}\n\n"
-                            f"Live Windows execution results (step {step_idx + 1}):\n{tool_report}\n\n"
-                            "If more actions are needed to finish Shannu's goal, emit the next [ULTRON_ACTION] tag(s). "
+                            f"Live Windows execution results:\n{tool_report}\n\n"
+                            f"(Execution step {step_idx + 1} of {max_agent_steps}.) "
+                            "If more actions or self-correction are needed to finish Shannu's goal, emit the next "
+                            "[ULTRON_ACTION] tag(s) (do not repeat an identical failed call). "
                             "Otherwise respond directly to Shannu in your crisp JARVIS-buddy tone using only these real observed outputs."
                         )
-                        followup = self.brain.think(followup_prompt, include_telemetry=False, include_tools=(step_idx == 0))
+                        followup = self.brain.think(
+                            followup_prompt,
+                            include_telemetry=False,
+                            include_tools=(step_idx < max_agent_steps - 2),
+                            record_history=False,
+                            extra_messages=loop_messages,
+                        )
                         if followup.provider == "offline":
                             reply_text = summary.clean_text or ActionAgent.format_results_for_user(summary.results)
                             break
+                        loop_messages.append(ChatMessage(role="user", content=followup_prompt))
                         latency_ms += followup.latency_ms
                         current_reply = followup.text
                         reply_text = followup.text
                     else:
-                        if summary.needs_followup and step_idx == 2:
+                        if summary.needs_followup and step_idx == max_agent_steps - 1:
                             tool_report = ActionAgent.format_results_for_brain(summary.results)
+                            loop_messages.append(ChatMessage(role="assistant", content=current_reply))
                             final_followup = self.brain.think(
                                 f"Shannu asked: {cleaned}\n\nLive Windows execution results:\n{tool_report}\n\nRespond cleanly using only these outputs.",
                                 include_telemetry=False,
                                 include_tools=False,
+                                record_history=False,
+                                extra_messages=loop_messages,
                             )
                             if final_followup.provider != "offline":
                                 reply_text = final_followup.text
@@ -676,6 +2024,43 @@ class UltronService:
                         else:
                             reply_text = user_outcomes
                         break
+
+                reply_text = strip_action_markup(reply_text)
+                if not reply_text:
+                    reply_text = (
+                        ActionAgent.format_results_for_user(last_action_results)
+                        if last_action_results
+                        else "Done, Shannu."
+                    )
+                self.brain.record_turn(cleaned, reply_text, provider=provider, model=model)
+                if executed_tool_specs:
+                    win = str(self.screen_watcher.get_status().get("active_window") or "")
+                    first_tool = executed_tool_specs[0]["tool"]
+                    action_key = re.sub(r"[^a-z0-9_]+", "_", f"agent_{first_tool}_{cleaned[:28].lower()}").strip("_")
+                    self.action_predictor.record_action(
+                        action_key=action_key,
+                        title=cleaned[:64],
+                        actions=executed_tool_specs,
+                        context_window=win,
+                    )
+                    self._broadcast_predictions(active_window=win)
+            else:
+                offline_results = self.action_agent.try_offline_plan(cleaned, router=self.router)
+                if offline_results:
+                    summary_has_actions = True
+                    outcomes = ActionAgent.format_results_for_user(offline_results)
+                    reply_text = (
+                        f"{outcomes}\n\n"
+                        "(Full AI reasoning is currently offline — add GEMINI_API_KEY to D:\\ultron\\.env "
+                        "or keep Ollama running for full ChatGPT/Gemini-level understanding.)"
+                    )
+                    badge = "OS ACTION · OFFLINE PLANNER"
+                    provider = "os_control"
+                    model = "offline_planner"
+
+                reply_text = strip_action_markup(reply_text)
+                if not reply_text:
+                    reply_text = "Done, Shannu."
 
             if (
                 not summary_has_actions
@@ -706,16 +2091,25 @@ class UltronService:
             self.broadcast({"type": "assistant_message", "message": assistant_msg})
             self.record_activity(f"Responded via {provider.upper()}", "brain")
 
-        if self.tts.enabled:
+        def _after_tts() -> None:
+            if source == "voice" and self.wake_listener.is_running:
+                self.wake_listener.extend_conversation(18.0)
+
+        should_speak = _should_speak_current(
+            not (source == "autonomous" and action_result is not None and action_result.action_name == "play_yt_music")
+        )
+        if should_speak:
             mp3_path, spoken = self.tts.prepare_audio(reply_text, cache_only=fast_tts_cache_only)
             self.tts.speak_prepared_async(
                 mp3_path,
                 spoken,
                 on_playback_start=_emit_synced_reply,
+                on_finish=_after_tts,
             )
         else:
             self.broadcast({"type": "voice_state", "state": "idle"})
             _emit_synced_reply()
+            _after_tts()
 
         return {"ok": True, "user": user_msg, "assistant": assistant_msg}
 
@@ -767,6 +2161,9 @@ class UltronService:
         with self._lock:
             active_agents = [a["name"] for a in self._agents if a["active"]]
             activities = list(self._activities)[:12]
+        vision_status = self.screen_watcher.get_status()
+        active_win = str(vision_status.get("active_window") or "")
+        preds = [p.model_dump(mode="json") for p in self.action_predictor.predict_next(active_window=active_win, limit=3)]
         return {
             "system": snap.model_dump(),
             "brain": brain_status.model_dump(),
@@ -780,15 +2177,29 @@ class UltronService:
                 "wake_enabled": self.wake_listener.is_running,
                 "wake_word": self.settings.ultron_wake_word,
                 "stt_language": self.stt.language,
+                "stt_engine": self.stt.engine_name,
+                "conversation_active": self.wake_listener.in_conversation,
             },
             "active_agents": active_agents,
             "activities": activities,
             "personality": self.brain.active_personality,
             "security": self.security_gate.get_policy(),
             "warmup_state": self.brain.warmup_state,
+            "power": {
+                "sleeping": self._is_sleeping,
+                "idle_sleep_seconds": self.settings.ultron_idle_sleep_seconds,
+            },
             "dataset": {
                 "intents": self.instant_dataset.intent_count,
                 "learned": self.instant_dataset.learned_count,
+            },
+            "vision": vision_status,
+            "google": self.google_workspace.get_status(),
+            "predictor": {
+                "predictions": preds,
+                "metrics": self.action_predictor.get_metrics(),
+                "full_control_auto": self.settings.ultron_full_control_auto_complete,
+                "auto_execute_confidence": self.settings.ultron_auto_execute_confidence,
             },
         }
 
@@ -805,6 +2216,319 @@ class UltronService:
             **telemetry,
         }
 
+    def get_neural_schema_payload(self) -> dict[str, Any]:
+        """Build the live cognitive, sensory, memory, and execution neural topology for HUD visualization."""
+        snap = get_system_snapshot()
+        brain_status = self.brain.get_status()
+        profile = self.memory_manager.get_profile()
+        mem_status = self.memory_manager.get_status()
+        vision_status = self.screen_watcher.get_status()
+        google_status = self.google_workspace.get_status()
+        active_win = str(vision_status.get("active_window") or "")
+        preds = self.action_predictor.predict_next(active_window=active_win, limit=3)
+        pred_metrics = self.action_predictor.get_metrics()
+        sec_policy = self.security_gate.get_policy()
+        tasks = self.autonomous_manager.list_tasks()
+        jobs = self.autonomous_manager.list_jobs()
+
+        active_model = (
+            brain_status.gemini_model
+            if (brain_status.active_preference != "ollama" and brain_status.gemini_configured)
+            else (brain_status.ollama_model if brain_status.ollama_reachable else "offline")
+        )
+        with self._lock:
+            active_agent_names = [a["name"] for a in self._agents if a["active"]]
+            pulses = list(self._neural_pulses)[:25]
+
+        with self.google_workspace._lock:
+            next_event_title = (
+                self.google_workspace._cached_events[0].summary
+                if self.google_workspace._cached_events
+                else "No cached event"
+            )
+
+        personality = self.brain.active_personality
+        full_auto = bool(self.settings.ultron_full_control_auto_complete)
+        sec_guarded = bool(sec_policy.get("require_high_approval", True)) and not full_auto
+
+        nodes: list[dict[str, Any]] = [
+            {
+                "id": "ultron_core",
+                "label": "U.L.T.R.O.N CORE",
+                "subtitle": personality.get("name", "ULTRON PRIME"),
+                "layer": "core",
+                "status": "SLEEPING" if self._is_sleeping else "ACTIVE",
+                "active": not self._is_sleeping,
+                "metrics": {
+                    "personality": personality.get("name", "ULTRON PRIME"),
+                    "cpu_percent": round(float(snap.cpu_percent), 1),
+                    "ram_percent": round(float(snap.ram_percent), 1),
+                    "sleeping": self._is_sleeping,
+                },
+                "nav_page": "overview",
+            },
+            {
+                "id": "voice_io",
+                "label": "Voice & Wake",
+                "subtitle": self.stt.engine_name,
+                "layer": "sensory",
+                "status": "ACTIVE" if (self.wake_listener.is_running or self.tts.enabled) else "STANDBY",
+                "active": bool(self.wake_listener.is_running or self.tts.enabled),
+                "metrics": {
+                    "stt_engine": self.stt.engine_name,
+                    "tts_enabled": self.tts.enabled,
+                    "wake_enabled": self.wake_listener.is_running,
+                    "tts_voice": self.tts.voice_name,
+                },
+                "nav_page": "overview",
+            },
+            {
+                "id": "screen_copilot",
+                "label": "Screen Copilot",
+                "subtitle": active_win[:28] if active_win else ("Watching" if vision_status.get("enabled") else "Standby"),
+                "layer": "sensory",
+                "status": "ACTIVE" if vision_status.get("enabled") else "STANDBY",
+                "active": bool(vision_status.get("enabled")),
+                "metrics": {
+                    "enabled": bool(vision_status.get("enabled")),
+                    "paused": bool(vision_status.get("paused")),
+                    "active_window": active_win or "Idle",
+                    "has_pending_proposal": bool(vision_status.get("pending_proposal")),
+                },
+                "nav_page": "vision",
+            },
+            {
+                "id": "google_workspace",
+                "label": "Gmail & Calendar",
+                "subtitle": f"{google_status.get('unread_count', 0)} unread · {google_status.get('upcoming_events_count', 0)} events",
+                "layer": "sensory",
+                "status": (
+                    "ACTIVE"
+                    if (google_status.get("gmail_connected") or google_status.get("calendar_connected"))
+                    else "STANDBY"
+                ),
+                "active": bool(google_status.get("gmail_connected") or google_status.get("calendar_connected")),
+                "metrics": {
+                    "gmail_connected": bool(google_status.get("gmail_connected")),
+                    "gmail_method": google_status.get("gmail_method", "none"),
+                    "unread_count": int(google_status.get("unread_count", 0)),
+                    "calendar_connected": bool(google_status.get("calendar_connected")),
+                    "upcoming_events_count": int(google_status.get("upcoming_events_count", 0)),
+                    "next_event": next_event_title,
+                },
+                "nav_page": "settings",
+            },
+            {
+                "id": "instant_dataset",
+                "label": "Instant Recall",
+                "subtitle": f"{self.instant_dataset.intent_count} intents · {self.instant_dataset.learned_count} learned",
+                "layer": "sensory",
+                "status": "ACTIVE",
+                "active": True,
+                "metrics": {
+                    "intents": self.instant_dataset.intent_count,
+                    "learned": self.instant_dataset.learned_count,
+                },
+                "nav_page": "memory",
+            },
+            {
+                "id": "llm_brain",
+                "label": "Dual-LLM Brain",
+                "subtitle": active_model,
+                "layer": "cognition",
+                "status": "ACTIVE" if (brain_status.gemini_configured or brain_status.ollama_reachable) else "STANDBY",
+                "active": bool(brain_status.gemini_configured or brain_status.ollama_reachable),
+                "metrics": {
+                    "active_model": active_model,
+                    "provider_preference": brain_status.active_preference,
+                    "gemini_configured": brain_status.gemini_configured,
+                    "ollama_reachable": brain_status.ollama_reachable,
+                    "warmup_state": self.brain.warmup_state,
+                    "tutor_lessons": len([l for l in self.tutor_engine.list_lessons() if l.enabled]),
+                    "tutor_skills": len([s for s in self.tutor_engine.list_skills() if s.enabled]),
+                },
+                "nav_page": "settings",
+            },
+            {
+                "id": "memory_graph",
+                "label": "Memory Store",
+                "subtitle": f"{mem_status.backend.upper()} · {len(profile.facts)} facts",
+                "layer": "cognition",
+                "status": "ACTIVE",
+                "active": True,
+                "metrics": {
+                    "backend": mem_status.backend,
+                    "connected": mem_status.connected,
+                    "facts_count": len(profile.facts),
+                    "messages_count": mem_status.messages_count,
+                },
+                "nav_page": "memory",
+            },
+            {
+                "id": "predictor",
+                "label": "Action Predictor",
+                "subtitle": f"{pred_metrics.get('precision_percent', 0)}% precision · {len(preds)} queued",
+                "layer": "cognition",
+                "status": "ACTIVE" if (preds or pred_metrics.get("total_recorded", 0) > 0) else "STANDBY",
+                "active": bool(preds or pred_metrics.get("total_recorded", 0) > 0),
+                "metrics": {
+                    "precision_percent": pred_metrics.get("precision_percent", 0),
+                    "total_recorded": pred_metrics.get("total_recorded", 0),
+                    "full_control_auto": full_auto,
+                    "queued_predictions": len(preds),
+                },
+                "nav_page": "vision",
+            },
+            {
+                "id": "action_agent",
+                "label": "ReAct Action Agent",
+                "subtitle": f"{len(active_agent_names)} active agents",
+                "layer": "execution",
+                "status": "ACTIVE" if active_agent_names else "STANDBY",
+                "active": bool(active_agent_names),
+                "metrics": {
+                    "active_agents": active_agent_names,
+                    "active_count": len(active_agent_names),
+                },
+                "nav_page": "agents",
+            },
+            {
+                "id": "security_gate",
+                "label": "SecurityGate",
+                "subtitle": "FULL AUTO" if full_auto else ("GUARDED" if sec_guarded else "PERMISSIVE"),
+                "layer": "execution",
+                "status": "ACTIVE",
+                "active": True,
+                "metrics": {
+                    "mode": "Full Auto" if full_auto else ("Guarded" if sec_guarded else "Permissive"),
+                    "require_high_approval": bool(sec_policy.get("require_high_approval", True)),
+                    "full_autonomous": bool(sec_policy.get("full_autonomous", False)),
+                },
+                "nav_page": "settings",
+            },
+            {
+                "id": "os_control",
+                "label": "Windows OS Control",
+                "subtitle": "Apps · Browser · Input",
+                "layer": "execution",
+                "status": "ACTIVE",
+                "active": True,
+                "metrics": {
+                    "os": f"{snap.os_name} {snap.os_release}",
+                    "hostname": snap.hostname,
+                    "capabilities": ["apps", "browser", "keyboard", "mouse", "powershell"],
+                },
+                "nav_page": "automation",
+            },
+            {
+                "id": "autonomous_tasks",
+                "label": "Autonomous Scheduler",
+                "subtitle": f"{len(tasks)} tasks · {len(jobs)} jobs",
+                "layer": "execution",
+                "status": "ACTIVE" if (tasks or jobs) else "STANDBY",
+                "active": bool(tasks or jobs),
+                "metrics": {
+                    "tasks_count": len(tasks),
+                    "jobs_count": len(jobs),
+                },
+                "nav_page": "tasks",
+            },
+        ]
+
+        edges: list[dict[str, Any]] = [
+            {"id": "e-voice-core", "source": "voice_io", "target": "ultron_core", "label": "audio stream", "kind": "sensory", "weight": 0.9, "active": bool(self.wake_listener.is_running or self.tts.enabled)},
+            {"id": "e-vision-core", "source": "screen_copilot", "target": "ultron_core", "label": "live frame", "kind": "sensory", "weight": 0.85, "active": bool(vision_status.get("enabled"))},
+            {"id": "e-google-core", "source": "google_workspace", "target": "ultron_core", "label": "inbox & events", "kind": "sensory", "weight": 0.8, "active": bool(google_status.get("gmail_connected") or google_status.get("calendar_connected"))},
+            {"id": "e-dataset-core", "source": "instant_dataset", "target": "ultron_core", "label": "fast recall", "kind": "sensory", "weight": 0.75, "active": True},
+            {"id": "e-core-brain", "source": "ultron_core", "target": "llm_brain", "label": "intent routing", "kind": "cognition", "weight": 1.0, "active": bool(brain_status.gemini_configured or brain_status.ollama_reachable)},
+            {"id": "e-core-memory", "source": "ultron_core", "target": "memory_graph", "label": "store/recall", "kind": "memory", "weight": 0.9, "active": True},
+            {"id": "e-memory-brain", "source": "memory_graph", "target": "llm_brain", "label": "context fusion", "kind": "memory", "weight": 0.9, "active": True},
+            {"id": "e-core-predictor", "source": "ultron_core", "target": "predictor", "label": "habit stream", "kind": "cognition", "weight": 0.85, "active": bool(preds or pred_metrics.get("total_recorded", 0) > 0)},
+            {"id": "e-vision-predictor", "source": "screen_copilot", "target": "predictor", "label": "window context", "kind": "cognition", "weight": 0.8, "active": bool(vision_status.get("enabled"))},
+            {"id": "e-brain-agent", "source": "llm_brain", "target": "action_agent", "label": "ReAct tool plan", "kind": "execution", "weight": 0.95, "active": True},
+            {"id": "e-pred-agent", "source": "predictor", "target": "action_agent", "label": "next action", "kind": "execution", "weight": 0.8, "active": bool(preds)},
+            {"id": "e-agent-sec", "source": "action_agent", "target": "security_gate", "label": "risk check", "kind": "security", "weight": 0.95, "active": True},
+            {"id": "e-sec-os", "source": "security_gate", "target": "os_control", "label": "authorized exec", "kind": "execution", "weight": 0.95, "active": True},
+            {"id": "e-agent-google", "source": "action_agent", "target": "google_workspace", "label": "mail/cal read", "kind": "execution", "weight": 0.7, "active": bool(google_status.get("gmail_connected") or google_status.get("calendar_connected"))},
+            {"id": "e-core-tasks", "source": "ultron_core", "target": "autonomous_tasks", "label": "cron triggers", "kind": "signal", "weight": 0.7, "active": bool(tasks or jobs)},
+            {"id": "e-tasks-os", "source": "autonomous_tasks", "target": "os_control", "label": "scheduled run", "kind": "execution", "weight": 0.7, "active": bool(tasks or jobs)},
+        ]
+
+        recent_facts = list(profile.facts)[-6:]
+        for idx, fact in enumerate(recent_facts):
+            fact_id = f"mem_fact_{idx}"
+            short_fact = fact if len(fact) <= 34 else f"{fact[:31]}..."
+            nodes.append(
+                {
+                    "id": fact_id,
+                    "label": short_fact,
+                    "subtitle": "Memory Fact",
+                    "layer": "memory_fact",
+                    "status": "STORED",
+                    "active": True,
+                    "metrics": {"fact": fact, "index": idx},
+                    "nav_page": "memory",
+                }
+            )
+            edges.append(
+                {
+                    "id": f"e-{fact_id}",
+                    "source": fact_id,
+                    "target": "memory_graph",
+                    "label": "memory synapse",
+                    "kind": "memory",
+                    "weight": 0.65,
+                    "active": True,
+                }
+            )
+
+        for pred in preds[:3]:
+            pred_id = f"pred_{pred.prediction_id}"
+            short_title = pred.title if len(pred.title) <= 34 else f"{pred.title[:31]}..."
+            nodes.append(
+                {
+                    "id": pred_id,
+                    "label": short_title,
+                    "subtitle": f"{int(round(pred.confidence * 100))}% confidence",
+                    "layer": "prediction",
+                    "status": "READY",
+                    "active": True,
+                    "metrics": {
+                        "prediction_id": pred.prediction_id,
+                        "confidence": pred.confidence,
+                        "reason": pred.reason,
+                        "source": pred.source,
+                    },
+                    "nav_page": "vision",
+                }
+            )
+            edges.append(
+                {
+                    "id": f"e-{pred_id}",
+                    "source": "predictor",
+                    "target": pred_id,
+                    "label": f"{int(round(pred.confidence * 100))}%",
+                    "kind": "cognition",
+                    "weight": max(0.45, float(pred.confidence)),
+                    "active": True,
+                }
+            )
+
+        return {
+            "nodes": nodes,
+            "edges": edges,
+            "pulses": pulses,
+            "summary": {
+                "total_nodes": len(nodes),
+                "total_edges": len(edges),
+                "active_nodes": sum(1 for n in nodes if n["active"]),
+                "personality": personality,
+                "active_model": active_model,
+                "facts_count": len(profile.facts),
+                "predictions_count": len(preds),
+            },
+        }
+
     def execute_automation(self, action: str, target: str = "") -> dict[str, Any]:
         act = action.strip().lower()
         dispatch = {
@@ -817,6 +2541,7 @@ class UltronService:
             "open_folder": lambda: self.controller.open_folder(target),
             "open_url": lambda: self.controller.open_url(target),
             "web_search": lambda: self.controller.web_search(target),
+            "play_yt_music": lambda: self.controller.play_yt_music(target),
             "volume_up": lambda: self.controller.adjust_volume("up"),
             "volume_down": lambda: self.controller.adjust_volume("down"),
             "volume_mute": lambda: self.controller.adjust_volume("mute"),
@@ -843,7 +2568,45 @@ class UltronService:
         res = handler()
         return res.model_dump()
 
+    def get_mobile_pairing_status(self, include_token: bool = False) -> dict[str, Any]:
+        lan_ip = _get_local_lan_ip()
+        port = int(self.settings.ultron_api_port or 8765)
+        token = (self.settings.ultron_mobile_token or "").strip()
+        payload: dict[str, Any] = {
+            "lan_enabled": bool(self.settings.ultron_mobile_lan_enabled),
+            "lan_ip": lan_ip,
+            "port": port,
+            "companion_url": f"http://{lan_ip}:{port}",
+            "token_configured": bool(token),
+        }
+        if include_token:
+            payload["token"] = token
+        return payload
+
+    def configure_mobile_pairing(
+        self,
+        lan_enabled: bool | None = None,
+        rotate_token: bool = False,
+        save_to_env: bool = True,
+    ) -> dict[str, Any]:
+        if lan_enabled is not None:
+            self.settings.ultron_mobile_lan_enabled = bool(lan_enabled)
+        if rotate_token or (self.settings.ultron_mobile_lan_enabled and not self.settings.ultron_mobile_token.strip()):
+            self.settings.ultron_mobile_token = secrets.token_urlsafe(18)
+
+        if save_to_env:
+            env_path = getattr(self, "_env_path", None) or self.google_workspace._env_path
+            update_env_file(
+                env_path,
+                {
+                    "ULTRON_MOBILE_LAN_ENABLED": "true" if self.settings.ultron_mobile_lan_enabled else "false",
+                    "ULTRON_MOBILE_TOKEN": self.settings.ultron_mobile_token,
+                },
+            )
+        return {"ok": True, **self.get_mobile_pairing_status(include_token=True)}
+
     def shutdown(self) -> None:
+        self.screen_watcher.stop()
         self.autonomous_manager.stop()
         self.wake_listener.stop()
         self.tts.stop()
@@ -863,12 +2626,26 @@ def create_app(
         stop_bg = asyncio.Event()
 
         async def _telemetry_loop() -> None:
+            prev_wall = time.time()
+            prev_mono = time.monotonic()
             while not stop_bg.is_set():
-                if svc._ws_clients:
+                now_wall = time.time()
+                now_mono = time.monotonic()
+                wall_jump = (now_wall - prev_wall) - (now_mono - prev_mono)
+                prev_wall = now_wall
+                prev_mono = now_mono
+                if wall_jump > 20.0 and svc.settings.ultron_welcome_back_on_resume:
+                    if svc.is_sleeping:
+                        await asyncio.to_thread(svc.wake_from_sleep, "wall_resume", False)
+                    await asyncio.to_thread(svc.trigger_system_greeting, "welcome_back")
+
+                await asyncio.to_thread(svc.check_idle_sleep)
+                if svc._ws_clients and not svc.is_sleeping:
                     payload = await asyncio.to_thread(svc.get_telemetry_payload)
                     svc.broadcast({"type": "telemetry", "data": payload})
+                poll_interval = 20.0 if svc.is_sleeping else 2.5
                 try:
-                    await asyncio.wait_for(stop_bg.wait(), timeout=2.5)
+                    await asyncio.wait_for(stop_bg.wait(), timeout=poll_interval)
                 except asyncio.TimeoutError:
                     continue
 
@@ -888,6 +2665,27 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def mobile_lan_auth_middleware(request: Request, call_next):
+        client_host = request.client.host if request.client else "127.0.0.1"
+        if (
+            request.url.path.startswith("/api/")
+            and client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}
+        ):
+            expected_token = (svc.settings.ultron_mobile_token or "").strip()
+            if expected_token:
+                supplied = (
+                    request.headers.get("X-ULTRON-Token")
+                    or request.query_params.get("token")
+                    or ""
+                ).strip()
+                if not supplied or not hmac.compare_digest(supplied, expected_token):
+                    return JSONResponse(
+                        {"detail": "Unauthorized mobile client. Provide valid X-ULTRON-Token."},
+                        status_code=401,
+                    )
+        return await call_next(request)
 
     @app.get("/api/status")
     async def api_status() -> dict[str, Any]:
@@ -1052,7 +2850,21 @@ def create_app(
                 f"System Control Mode -> {'FULL AUTONOMOUS (Admin Override)' if req.full_autonomous else 'SUPERVISED'}",
                 "security",
             )
+        if req.idle_sleep_seconds is not None:
+            svc.settings.ultron_idle_sleep_seconds = max(0, int(req.idle_sleep_seconds))
+            svc.touch_activity()
         return await asyncio.to_thread(svc.get_status_payload)
+
+    @app.post("/api/power/sleep")
+    async def api_power_sleep() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.enter_sleep_mode, "ui", False)
+
+    @app.post("/api/power/wake")
+    async def api_power_wake() -> dict[str, Any]:
+        woken = await asyncio.to_thread(svc.wake_from_sleep, "ui", False)
+        if svc._on_summon is not None:
+            svc._on_summon()
+        return {"ok": True, "woken": woken, "sleeping": svc.is_sleeping}
 
     @app.get("/api/personalities")
     async def api_personalities() -> dict[str, Any]:
@@ -1092,6 +2904,239 @@ def create_app(
             return resp.model_dump()
 
         return await asyncio.to_thread(_run)
+
+    @app.get("/api/vision/watcher")
+    async def api_vision_watcher_status() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.screen_watcher.get_status)
+
+    @app.post("/api/vision/watcher")
+    async def api_vision_watcher_update(req: ScreenWatcherUpdateRequest) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            if req.enabled is not None:
+                svc.settings.ultron_screen_watch_enabled = req.enabled
+            status = svc.screen_watcher.set_config(
+                enabled=req.enabled,
+                pause_threshold_seconds=req.pause_threshold_seconds,
+                sample_interval_seconds=req.sample_interval_seconds,
+            )
+            proposal = None
+            if req.check_now:
+                prop = svc.screen_watcher.step_once(force_analyze=True)
+                status = svc.screen_watcher.get_status()
+                proposal = prop.model_dump(mode="json") if prop is not None else None
+            svc.broadcast({"type": "telemetry", "data": svc.get_telemetry_payload()})
+            return {"ok": True, "vision": status, "proposal": proposal}
+
+        return await asyncio.to_thread(_run)
+
+    @app.get("/api/vision/live-frame")
+    async def api_vision_live_frame():
+        frame = svc.screen_watcher.get_latest_frame()
+        if not frame:
+            raise HTTPException(status_code=404, detail="No live frame captured yet")
+        return Response(content=frame, media_type="image/jpeg")
+
+    @app.post("/api/vision/proposals/{proposal_id}/decision")
+    async def api_vision_proposal_decision(proposal_id: str, req: SecurityDecisionRequest) -> dict[str, Any]:
+        result = await asyncio.to_thread(svc.resolve_screen_proposal, proposal_id, req.approved)
+        if not result.get("ok"):
+            raise HTTPException(status_code=404, detail=str(result.get("error") or "Proposal not found"))
+        return result
+
+    @app.get("/api/predictor/next")
+    async def api_predictor_next(limit: int = 3) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            win = str(svc.screen_watcher.get_status().get("active_window") or "")
+            preds = svc.action_predictor.predict_next(active_window=win, limit=limit)
+            return {
+                "predictions": [p.model_dump(mode="json") for p in preds],
+                "metrics": svc.action_predictor.get_metrics(),
+                "full_control_auto": svc.settings.ultron_full_control_auto_complete,
+                "auto_execute_confidence": svc.settings.ultron_auto_execute_confidence,
+            }
+
+        return await asyncio.to_thread(_run)
+
+    @app.post("/api/predictor/execute")
+    async def api_predictor_execute(req: PredictionExecuteRequest) -> dict[str, Any]:
+        result = await asyncio.to_thread(svc.execute_prediction, req.prediction_id)
+        if not result.get("ok") and "not found" in str(result.get("error", "")).lower():
+            raise HTTPException(status_code=404, detail=str(result.get("error") or "Prediction not found"))
+        return result
+
+    @app.post("/api/predictor/feedback")
+    async def api_predictor_feedback(req: PredictionFeedbackRequest) -> dict[str, Any]:
+        def _run() -> dict[str, Any]:
+            metrics = svc.action_predictor.record_feedback(req.action_key, accepted=req.accepted)
+            svc._broadcast_predictions()
+            win = str(svc.screen_watcher.get_status().get("active_window") or "")
+            preds = svc.action_predictor.predict_next(active_window=win, limit=3)
+            return {
+                "ok": True,
+                "metrics": metrics,
+                "predictions": [p.model_dump(mode="json") for p in preds],
+            }
+
+        return await asyncio.to_thread(_run)
+
+    @app.post("/api/control/full")
+    async def api_control_full(req: FullControlRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            svc.set_full_control,
+            req.enabled,
+            req.auto_execute_confidence,
+        )
+
+    @app.get("/api/google/status")
+    async def api_google_status() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.google_workspace.get_status)
+
+    @app.post("/api/google/configure")
+    async def api_google_configure(req: GoogleConfigureRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(
+            svc.google_workspace.configure,
+            req.gmail_address,
+            req.gmail_app_password,
+            req.calendar_ics_url,
+            req.save_to_env,
+            req.oauth_client_id,
+            req.oauth_client_secret,
+        )
+        svc.broadcast({"type": "telemetry", "data": await asyncio.to_thread(svc.get_telemetry_payload)})
+        return res
+
+    @app.post("/api/google/oauth/start")
+    async def api_google_oauth_start() -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.google_workspace.start_oauth_login, True)
+        svc.broadcast({"type": "telemetry", "data": await asyncio.to_thread(svc.get_telemetry_payload)})
+        return res
+
+    @app.post("/api/google/oauth/disconnect")
+    async def api_google_oauth_disconnect() -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.google_workspace.disconnect_oauth)
+        svc.broadcast({"type": "telemetry", "data": await asyncio.to_thread(svc.get_telemetry_payload)})
+        return res
+
+    @app.get("/api/google/emails")
+    async def api_google_emails(limit: int = 8) -> dict[str, Any]:
+        count, emails, err = await asyncio.to_thread(svc.google_workspace.fetch_unread_emails, limit, True)
+        if not err and count > 0:
+            svc._email_read_offer_at = time.monotonic()
+        return {
+            "unread_count": count,
+            "emails": [e.model_dump() for e in emails],
+            "error": err,
+        }
+
+    @app.get("/api/google/calendar")
+    async def api_google_calendar(hours_ahead: int = 24) -> dict[str, Any]:
+        events, err = await asyncio.to_thread(svc.google_workspace.fetch_calendar_events, hours_ahead, True)
+        return {
+            "events": [e.model_dump() for e in events],
+            "error": err,
+        }
+
+    @app.post("/api/google/briefing")
+    async def api_google_briefing(req: BriefingRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.trigger_system_greeting, req.mode, True)
+
+    @app.get("/api/neural/schema")
+    async def api_neural_schema() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.get_neural_schema_payload)
+
+    @app.post("/api/neural/pulse")
+    async def api_neural_pulse(req: NeuralPulseRequest) -> dict[str, Any]:
+        pulse = svc.emit_neural_pulse(
+            source=req.source,
+            target=req.target,
+            label=req.label,
+            kind=req.kind,
+            intensity=req.intensity,
+        )
+        return {"ok": True, "pulse": pulse}
+
+    @app.get("/api/tutor/status")
+    async def api_tutor_status() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.tutor_engine.get_status)
+
+    @app.post("/api/tutor/lessons")
+    async def api_tutor_add_lesson(req: TutorLessonRequest) -> dict[str, Any]:
+        try:
+            lesson = await asyncio.to_thread(
+                svc.tutor_engine.add_lesson,
+                req.title,
+                req.rule,
+                req.category,
+                req.priority,
+                "shannu",
+            )
+            svc.emit_neural_pulse("ultron_core", "memory_graph", f"Taught: {lesson.title}", "memory", 1.1)
+            return {"ok": True, "lesson": lesson.model_dump(mode="json"), "status": svc.tutor_engine.get_status()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/tutor/lessons/{lesson_id}")
+    async def api_tutor_delete_lesson(lesson_id: str) -> dict[str, Any]:
+        removed = await asyncio.to_thread(svc.tutor_engine.remove_lesson, lesson_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Lesson not found")
+        return {"ok": True, "status": svc.tutor_engine.get_status()}
+
+    @app.post("/api/tutor/lessons/{lesson_id}/toggle")
+    async def api_tutor_toggle_lesson(lesson_id: str) -> dict[str, Any]:
+        toggled = await asyncio.to_thread(svc.tutor_engine.toggle_lesson, lesson_id)
+        if toggled is None:
+            raise HTTPException(status_code=404, detail="Lesson not found")
+        return {"ok": True, "lesson": toggled.model_dump(mode="json"), "status": svc.tutor_engine.get_status()}
+
+    @app.post("/api/tutor/skills")
+    async def api_tutor_add_skill(req: TutorSkillRequest) -> dict[str, Any]:
+        try:
+            skill = await asyncio.to_thread(
+                svc.tutor_engine.add_skill,
+                req.name,
+                req.triggers,
+                req.actions,
+                req.description,
+                req.spoken_reply,
+                "shannu",
+            )
+            svc.emit_neural_pulse("ultron_core", "action_agent", f"Skill added: {skill.name}", "execution", 1.1)
+            return {"ok": True, "skill": skill.model_dump(mode="json"), "status": svc.tutor_engine.get_status()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/tutor/skills/{skill_id}")
+    async def api_tutor_delete_skill(skill_id: str) -> dict[str, Any]:
+        removed = await asyncio.to_thread(svc.tutor_engine.remove_skill, skill_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Skill not found")
+        return {"ok": True, "status": svc.tutor_engine.get_status()}
+
+    @app.post("/api/tutor/skills/{skill_id}/run")
+    async def api_tutor_run_skill(skill_id: str) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.execute_tutor_skill, skill_id)
+        if not res.get("ok") and res.get("error") == "Skill not found":
+            raise HTTPException(status_code=404, detail="Skill not found")
+        return res
+
+    @app.post("/api/tutor/audit")
+    async def api_tutor_audit() -> dict[str, Any]:
+        audit = await asyncio.to_thread(svc.tutor_engine.run_mastery_audit, svc)
+        return {"ok": True, "audit": audit.model_dump(mode="json"), "status": svc.tutor_engine.get_status()}
+
+    @app.get("/api/mobile/pairing")
+    async def api_mobile_pairing_status(include_token: bool = False) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.get_mobile_pairing_status, include_token)
+
+    @app.post("/api/mobile/pairing")
+    async def api_mobile_pairing_configure(req: MobilePairingRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            svc.configure_mobile_pairing,
+            req.lan_enabled,
+            req.rotate_token,
+            req.save_to_env,
+        )
 
     @app.post("/api/research")
     async def api_research(req: ResearchRequest) -> dict[str, Any]:

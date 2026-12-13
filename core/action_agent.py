@@ -18,10 +18,33 @@ from core.web_research import fetch_url_text, research_topic
 if TYPE_CHECKING:
     from core.autonomous_tasks import AutonomousManager
     from core.brain import UltronBrain
+    from core.google_workspace import GoogleWorkspaceService
 
 _log = logging.getLogger("ultron.action_agent")
 
-_ACTION_TAG_RE = re.compile(r"\[ULTRON_ACTION\]\s*(\{.*?\})\s*\[/ULTRON_ACTION\]", re.DOTALL | re.IGNORECASE)
+_OPEN_TAG_RE = r"[\[【]\s*ULTRON_ACTION\s*[\]】]"
+_CLOSE_TAG_RE = r"[\[【]\s*/\s*ULTRON_ACTION\s*[\]】]"
+_ACTION_TAG_RE = re.compile(
+    rf"{_OPEN_TAG_RE}\s*(.*?)\s*{_CLOSE_TAG_RE}",
+    re.DOTALL | re.IGNORECASE,
+)
+_UNCLOSED_ACTION_TAG_RE = re.compile(
+    rf"{_OPEN_TAG_RE}.*$",
+    re.DOTALL | re.IGNORECASE,
+)
+_STRAY_ACTION_TAG_RE = re.compile(
+    rf"(?:{_OPEN_TAG_RE}|{_CLOSE_TAG_RE})",
+    re.IGNORECASE,
+)
+
+
+def strip_action_markup(text: str) -> str:
+    """Remove all [ULTRON_ACTION] / 【ULTRON_ACTION】 tool tags before showing or speaking."""
+    cleaned = _ACTION_TAG_RE.sub("", text or "")
+    cleaned = _UNCLOSED_ACTION_TAG_RE.sub("", cleaned)
+    cleaned = _STRAY_ACTION_TAG_RE.sub("", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
 
 _INSPECTION_TOOLS: frozenset[str] = frozenset(
     {
@@ -42,14 +65,22 @@ _INSPECTION_TOOLS: frozenset[str] = frozenset(
         "rnd_arxiv",
         "daily_report",
         "control_remote_system",
+        "check_gmail",
+        "read_email_titles",
+        "check_calendar",
     }
 )
 
 TOOLS_SYSTEM_INSTRUCTIONS = """
 Live Windows 11 & JARVIS System Control Tools:
 You have FULL real control over Shannu's Windows 11 PC, documents, browser, screen vision, R&D simulations, holographic lab, remote nodes, and autonomous scheduler via SecurityGate-protected actions.
-Whenever Shannu asks you to perform an action, inspect his system/screen, research online, calculate/simulate engineering designs, schedule reminders, or run commands, emit one or more action tags in this exact format:
+Think and understand intent like ChatGPT / Gemini, then act on Windows whenever helpful:
+- Understand Shannu's real goal even with casual phrasing, typos, or multi-step requests (e.g. "open chrome and start doing code tantra" -> open https://www.codetantra.com directly in Chrome via open_url with browser="chrome", wait ~2.5s, and optionally analyze_screen to inspect what loaded so you can help right away!).
+- For pure conversation, coding help, explanations, or brainstorming that do not need PC actions, answer naturally like ChatGPT/Gemini with zero tags.
+- For action or hybrid requests, emit one or more action tags in order using this exact format:
 [ULTRON_ACTION]{"tool": "<tool_name>", "args": {<json_args>}}[/ULTRON_ACTION]
+- You may chain multiple tags in sequence (e.g. open_url -> wait -> analyze_screen, or open_app -> wait -> type_text). Add "continue": true at the top level of an action JSON if you want to observe its result before choosing your next step.
+- If a tool fails (e.g., open_app cannot find a web platform installed locally), self-correct automatically on your next step by pivoting to open_url or web_search.
 
 Available tools:
 - open_app: {"app_key": "<any installed Windows app, Start Menu shortcut, or Store app>"}
@@ -59,8 +90,10 @@ Available tools:
 - minimize_window: {"title": "<window title substring>"}
 - maximize_window: {"title": "<window title substring>"}
 - open_folder: {"folder_key": "<desktop|downloads|documents|pictures|ultron|full path>"}
-- open_url: {"url": "<https://...>"}
-- web_search: {"query": "<search query>"}
+- open_url: {"url": "<https://...>", "browser": "<optional: chrome|edge|firefox|brave>"}
+- web_search: {"query": "<search query>", "browser": "<optional: chrome|edge|firefox|brave>"}
+- wait: {"seconds": 2.0}
+- play_yt_music: {"query": "<song, artist, playlist, 'liked songs', or '' for Shannu's signed-in https://music.youtube.com/ account>"}
 - web_research: {"query": "<topic to research live on Wikipedia/DDG>"}
 - fetch_url: {"url": "<https://...>"}
 - browser_control: {"command": "new_tab|close_tab|next_tab|prev_tab|refresh|back|forward|navigate", "url": "<optional>"}
@@ -76,9 +109,12 @@ Available tools:
 - find_files: {"query": "<filename substring>", "root_str": "<optional root or home>"}
 - search_pc: {"query": "<filename substring across entire PC drives>"}
 - type_text: {"text": "<text to type>", "press_enter": false}
+- press_key: {"key": "<enter|tab|escape|space|up|down|left|right|f5|...>", "presses": 1}
 - press_hotkey: {"keys": "ctrl+c"}
 - mouse_move: {"x": 500, "y": 400}
 - mouse_click: {"x": 500, "y": 400, "button": "left", "clicks": 1}
+- click_at_percent: {"x_pct": 50.0, "y_pct": 50.0, "button": "left", "clicks": 1}
+- mouse_drag: {"x1": 200, "y1": 200, "x2": 500, "y2": 400, "duration": 0.35, "button": "left"}
 - mouse_scroll: {"clicks": -400}
 - read_clipboard: {}
 - write_clipboard: {"text": "<text>"}
@@ -102,12 +138,88 @@ Available tools:
 - rnd_simulate: {"kind": "<damped_oscillator|rlc_step|thermal_cooling|projectile>", "params": {}}
 - rnd_arxiv: {"query": "<scientific or engineering paper query>"}
 - holo_control: {"model": "reactor|helix|lattice|chassis|pcb", "action": "rotate|zoom_in|zoom_out|reset|switch"}
+- check_gmail: {"limit": 5}
+- read_email_titles: {"limit": 6}
+- check_calendar: {"hours_ahead": 24}
 
 Rules:
 1. For plain conversation or questions not requiring tools, respond normally with zero tags.
 2. When executing actions, keep your spoken/displayed line crisp, loyal, and natural (JARVIS-style), and place [ULTRON_ACTION]...[/ULTRON_ACTION] block(s) at the end.
 3. Never say you cannot access Windows, PDFs, presentations, screen vision, research, R&D math, or scheduling when a tool above can do it. Never fake results before running tools.
 """.strip()
+
+FEW_SHOT_TUTOR_EXAMPLES = """
+High-Precision Execution Examples (Follow These Exact Patterns):
+1) Multi-step web workflow ("open chrome and start doing code tantra"):
+   Opening CodeTantra in Chrome now, Shannu — give me a second to inspect what's loaded.
+   [ULTRON_ACTION]{"tool": "open_url", "args": {"url": "https://www.codetantra.com", "browser": "chrome"}}[/ULTRON_ACTION]
+   [ULTRON_ACTION]{"tool": "wait", "args": {"seconds": 2.5}, "continue": true}[/ULTRON_ACTION]
+2) Music ("play a song" or "play Starboy on yt music"):
+   On it, Shannu — firing up YouTube Music.
+   [ULTRON_ACTION]{"tool": "play_yt_music", "args": {"query": "Starboy"}}[/ULTRON_ACTION]
+   (Never roleplay singing lyrics instead of calling play_yt_music.)
+3) Gmail / Calendar ("any events today?" or "how many unread emails?"):
+   Let me check your live schedule, Shannu.
+   [ULTRON_ACTION]{"tool": "check_calendar", "args": {"hours_ahead": 24}}[/ULTRON_ACTION]
+   (Never invent fake events or emails before checking the tool.)
+4) Technical explanation ("explain RAG"):
+   Answer directly with real technical accuracy (e.g., RAG = Retrieval-Augmented Generation, fetching relevant context chunks before LLM generation) and ZERO [ULTRON_ACTION] tags.
+""".strip()
+
+_PLACEHOLDER_VAL_RE = re.compile(r"^\s*<[^<>]{2,60}>\s*$")
+
+
+def _has_placeholder_arg(value: Any) -> str | None:
+    """Recursively detect unreplaced template placeholder strings like '<reminder title>'."""
+    if isinstance(value, str):
+        if _PLACEHOLDER_VAL_RE.match(value):
+            return value.strip()
+        return None
+    if isinstance(value, dict):
+        for v in value.values():
+            found = _has_placeholder_arg(v)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = _has_placeholder_arg(item)
+            if found:
+                return found
+    return None
+
+
+_KNOWN_WEB_PLATFORMS: dict[str, str] = {
+    "code tantra": "https://www.codetantra.com",
+    "codetantra": "https://www.codetantra.com",
+    "leetcode": "https://leetcode.com",
+    "hackerrank": "https://www.hackerrank.com",
+    "geeksforgeeks": "https://www.geeksforgeeks.org",
+    "gfg": "https://www.geeksforgeeks.org",
+    "github": "https://github.com",
+    "youtube music": "https://music.youtube.com/",
+    "yt music": "https://music.youtube.com/",
+    "youtube": "https://www.youtube.com",
+    "gmail": "https://mail.google.com",
+    "chatgpt": "https://chatgpt.com",
+    "gemini": "https://gemini.google.com",
+    "claude": "https://claude.ai",
+    "linkedin": "https://www.linkedin.com",
+    "whatsapp web": "https://web.whatsapp.com",
+    "notion": "https://www.notion.so",
+    "google colab": "https://colab.research.google.com",
+    "colab": "https://colab.research.google.com",
+    "stackoverflow": "https://stackoverflow.com",
+}
+
+_OFFLINE_BROWSER_GOAL_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:open|launch|start|use)\s+(google\s+chrome|chrome|microsoft\s+edge|edge|firefox|brave)\s+(?:and|then)\s+(.+)$",
+    re.IGNORECASE,
+)
+
+_OFFLINE_GOAL_FILLER_RE = re.compile(
+    r"^(?:start\s+doing|start\s+working\s+on|start|begin|do|work\s+on|go\s+to|open|launch|search(?:\s+for)?|look\s+up|find)\s+",
+    re.IGNORECASE,
+)
 
 
 class ActionExecutionSummary(BaseModel):
@@ -127,30 +239,110 @@ class ActionAgent:
         brain: "UltronBrain | None" = None,
         autonomous_manager: "AutonomousManager | None" = None,
         on_holo_control: Callable[[dict[str, Any]], None] | None = None,
+        google_workspace: "GoogleWorkspaceService | None" = None,
     ) -> None:
         self._controller = controller
         self._brain = brain
         self._autonomous_manager = autonomous_manager
         self._on_holo_control = on_holo_control
+        self._google_workspace = google_workspace
+
+    @staticmethod
+    def _parse_action_body(raw_body: str) -> dict[str, Any] | None:
+        body = (raw_body or "").strip()
+        if not body:
+            return None
+
+        # Strip optional markdown code fences and normalize curly quotes from local models
+        body = re.sub(r"^```(?:json)?\s*|\s*```$", "", body, flags=re.IGNORECASE | re.DOTALL).strip()
+        body = body.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
+
+        # Format 1: {"tool": "...", "args": {...}} or {"name": "...", "arguments": {...}}
+        if body.startswith("{"):
+            try:
+                parsed = json.loads(body)
+                if isinstance(parsed, dict):
+                    tool = parsed.get("tool") or parsed.get("name") or parsed.get("action")
+                    args = parsed.get("args")
+                    if args is None:
+                        args = parsed.get("arguments")
+                    if args is None:
+                        args = {
+                            k: v
+                            for k, v in parsed.items()
+                            if k not in {"tool", "name", "action", "args", "arguments", "continue"}
+                        }
+                    if tool:
+                        out: dict[str, Any] = {
+                            "tool": str(tool).strip(),
+                            "args": args if isinstance(args, dict) else {},
+                        }
+                        if parsed.get("continue"):
+                            out["continue"] = True
+                        return out
+            except json.JSONDecodeError:
+                pass
+
+        # Format 2: <tool_name> {<json_args>} (e.g. open_app {"app_key": "Airtel Mobile App"})
+        head_match = re.match(r"^([A-Za-z0-9_.-]+)(?:\s+(\{.*\}))?$", body, re.DOTALL)
+        if head_match:
+            tool_name = head_match.group(1).strip()
+            json_part = (head_match.group(2) or "").strip()
+            args_dict: dict[str, Any] = {}
+            cont = False
+            if json_part:
+                try:
+                    loaded = json.loads(json_part)
+                    if isinstance(loaded, dict):
+                        cont = bool(loaded.get("continue", False))
+                        args_dict = loaded
+                except json.JSONDecodeError as exc:
+                    _log.warning("Ignoring malformed shorthand [ULTRON_ACTION] JSON (%s): %s", exc, body[:120])
+                    return None
+            out = {"tool": tool_name, "args": args_dict}
+            if cont:
+                out["continue"] = True
+            return out
+
+        _log.warning("Ignoring unrecognized [ULTRON_ACTION] body: %s", body[:120])
+        return None
 
     def extract_actions(self, text: str) -> tuple[str, list[dict[str, Any]]]:
         actions: list[dict[str, Any]] = []
+        matched_spans: list[tuple[int, int]] = []
         for match in _ACTION_TAG_RE.finditer(text):
-            raw_json = match.group(1).strip()
-            try:
-                parsed = json.loads(raw_json)
-                if isinstance(parsed, dict) and parsed.get("tool"):
-                    actions.append(parsed)
-            except json.JSONDecodeError as exc:
-                _log.warning("Ignoring malformed [ULTRON_ACTION] JSON (%s): %s", exc, raw_json[:120])
+            matched_spans.append((match.start(), match.end()))
+            parsed = self._parse_action_body(match.group(1))
+            if parsed is not None:
+                actions.append(parsed)
 
-        clean_text = _ACTION_TAG_RE.sub("", text).strip()
-        clean_text = re.sub(r"\n{3,}", "\n\n", clean_text).strip()
+        # Also catch an unclosed trailing [ULTRON_ACTION] tag if not already matched
+        unclosed = _UNCLOSED_ACTION_TAG_RE.search(text)
+        if unclosed and not any(s <= unclosed.start() < e for s, e in matched_spans):
+            body = _STRAY_ACTION_TAG_RE.sub("", unclosed.group(0)).strip()
+            parsed = self._parse_action_body(body)
+            if parsed is not None:
+                actions.append(parsed)
+
+        clean_text = strip_action_markup(text)
         return clean_text, actions
 
     def execute_tool(self, tool_name: str, args: dict[str, Any] | None = None) -> ActionResult:
         name = str(tool_name).strip().lower()
         params = args if isinstance(args, dict) else {}
+
+        bad_placeholder = _has_placeholder_arg(params)
+        if bad_placeholder is not None:
+            return ActionResult(
+                handled=True,
+                action_name=name,
+                success=False,
+                message=(
+                    f"Refused template placeholder argument '{bad_placeholder}' for tool '{name}'. "
+                    "Ask Shannu for the real value or supply concrete arguments."
+                ),
+                risk_level=RiskLevel.LOW,
+            )
 
         if name == "open_app":
             return self._controller.open_app(str(params.get("app_key") or params.get("app") or ""))
@@ -167,9 +359,21 @@ class ActionAgent:
         if name == "open_folder":
             return self._controller.open_folder(str(params.get("folder_key") or params.get("path") or ""))
         if name == "open_url":
-            return self._controller.open_url(str(params.get("url") or ""))
+            url = str(params.get("url") or "")
+            browser = str(params.get("browser") or "").strip()
+            if browser:
+                return self._controller.open_url(url, browser=browser)
+            return self._controller.open_url(url)
         if name == "web_search":
-            return self._controller.web_search(str(params.get("query") or ""))
+            query = str(params.get("query") or "")
+            browser = str(params.get("browser") or "").strip()
+            if browser:
+                return self._controller.web_search(query, browser=browser)
+            return self._controller.web_search(query)
+        if name in {"wait", "sleep"}:
+            return self._controller.wait_seconds(float(params.get("seconds", 1.5)))
+        if name == "play_yt_music":
+            return self._controller.play_yt_music(str(params.get("query") or params.get("song") or ""))
         if name == "browser_control":
             return self._controller.browser_control(str(params.get("command") or ""), str(params.get("url") or ""))
         if name == "download_file":
@@ -213,6 +417,11 @@ class ActionAgent:
                 str(params.get("text") or ""),
                 press_enter=bool(params.get("press_enter", False)),
             )
+        if name == "press_key":
+            return self._controller.press_key(
+                str(params.get("key") or ""),
+                presses=int(params.get("presses", 1)),
+            )
         if name == "press_hotkey":
             return self._controller.press_hotkey(params.get("keys") or "")
         if name == "mouse_move":
@@ -225,6 +434,22 @@ class ActionAgent:
                 y=y_val,
                 button=str(params.get("button") or "left"),
                 clicks=int(params.get("clicks", 1)),
+            )
+        if name == "click_at_percent":
+            return self._controller.click_at_percent(
+                x_pct=float(params.get("x_pct", 50.0)),
+                y_pct=float(params.get("y_pct", 50.0)),
+                button=str(params.get("button") or "left"),
+                clicks=int(params.get("clicks", 1)),
+            )
+        if name == "mouse_drag":
+            return self._controller.mouse_drag(
+                x1=int(params.get("x1", 0)),
+                y1=int(params.get("y1", 0)),
+                x2=int(params.get("x2", 0)),
+                y2=int(params.get("y2", 0)),
+                duration=float(params.get("duration", 0.35)),
+                button=str(params.get("button") or "left"),
             )
         if name == "mouse_scroll":
             return self._controller.mouse_scroll(int(params.get("clicks", -300)))
@@ -341,13 +566,26 @@ class ActionAgent:
                     message="Autonomous task manager is not attached.",
                     risk_level=RiskLevel.LOW,
                 )
+            from core.autonomous_tasks import parse_alarm_or_reminder_time
+
             interval = params.get("interval_minutes")
+            time_hint = str(params.get("time") or params.get("at") or "").strip()
+            run_at_utc = None
+            local_str = ""
+            if time_hint:
+                parsed_time = parse_alarm_or_reminder_time(f"at {time_hint}" if not time_hint.lower().startswith(("at ", "in ", "for ")) else time_hint)
+                if parsed_time is not None:
+                    run_at_utc, local_str = parsed_time
+            raw_kind = str(params.get("kind") or ("workflow" if params.get("command") else "reminder")).lower()
+            kind = raw_kind if raw_kind in {"reminder", "alarm", "workflow"} else "reminder"
             task = self._autonomous_manager.add_task(
                 title=str(params.get("title") or "ULTRON Reminder"),
                 delay_minutes=float(params.get("delay_minutes", 10)),
                 command=str(params.get("command") or ""),
-                kind="workflow" if params.get("command") else "reminder",
+                kind=kind,  # type: ignore[arg-type]
                 interval_minutes=int(interval) if interval is not None else None,
+                run_at_utc=run_at_utc,
+                local_time_str=local_str,
             )
             return ActionResult(
                 handled=True,
@@ -453,6 +691,71 @@ class ActionAgent:
                 data=params,
             )
 
+        if name in {"check_gmail", "read_email_titles"}:
+            if self._google_workspace is None:
+                return ActionResult(
+                    handled=True,
+                    success=False,
+                    action_name=name,
+                    message="Google Workspace service is not attached.",
+                    risk_level=RiskLevel.LOW,
+                )
+            limit = int(params.get("limit", 6))
+            count, emails, err = self._google_workspace.fetch_unread_emails(limit=limit, force_refresh=True)
+            if err:
+                return ActionResult(
+                    handled=True,
+                    success=False,
+                    action_name=name,
+                    message=err,
+                    risk_level=RiskLevel.LOW,
+                )
+            if name == "read_email_titles":
+                msg = self._google_workspace.format_email_titles(emails=emails, total_count=count, limit=limit)
+            else:
+                if count > 0:
+                    titles = self._google_workspace.format_email_titles(emails=emails, total_count=count, limit=limit)
+                    msg = f"You have {count} new unread email{'s' if count != 1 else ''}.\n{titles}"
+                else:
+                    msg = "Your Gmail inbox is clear — no unread emails."
+            return ActionResult(
+                handled=True,
+                success=True,
+                action_name=name,
+                message=msg,
+                risk_level=RiskLevel.LOW,
+                data={"unread_count": count, "emails": [e.model_dump() for e in emails]},
+            )
+
+        if name == "check_calendar":
+            if self._google_workspace is None:
+                return ActionResult(
+                    handled=True,
+                    success=False,
+                    action_name="check_calendar",
+                    message="Google Workspace service is not attached.",
+                    risk_level=RiskLevel.LOW,
+                )
+            hours_ahead = int(params.get("hours_ahead", 24))
+            events, err = self._google_workspace.fetch_calendar_events(hours_ahead=hours_ahead, force_refresh=True)
+            if err:
+                return ActionResult(
+                    handled=True,
+                    success=False,
+                    action_name="check_calendar",
+                    message=err,
+                    risk_level=RiskLevel.LOW,
+                )
+            msg = self._google_workspace.format_calendar_summary(events=events)
+            return ActionResult(
+                handled=True,
+                success=True,
+                action_name="check_calendar",
+                message=msg,
+                risk_level=RiskLevel.LOW,
+                data={"events": [e.model_dump() for e in events]},
+            )
+
         return ActionResult(
             handled=True,
             success=False,
@@ -473,7 +776,12 @@ class ActionAgent:
             args = action.get("args") or {}
             res = self.execute_tool(tool_name, args)
             results.append(res)
-            if tool_name.lower() in _INSPECTION_TOOLS and res.success:
+            if (
+                (tool_name.lower() in _INSPECTION_TOOLS and res.success)
+                or ((not res.success) and res.approved)
+                or bool(action.get("continue"))
+                or bool(args.get("continue"))
+            ):
                 needs_followup = True
 
         return ActionExecutionSummary(
@@ -481,6 +789,54 @@ class ActionAgent:
             results=results,
             needs_followup=needs_followup,
         )
+
+    def try_offline_plan(self, user_text: str, router: Any = None) -> list[ActionResult]:
+        """Execute common compound or web-goal requests cleanly when Gemini & Ollama are offline."""
+        text = (user_text or "").strip()
+        if not text:
+            return []
+        lower = text.lower()
+
+        browser = ""
+        for alias in ("google chrome", "chrome", "microsoft edge", "edge", "firefox", "brave"):
+            if re.search(rf"\b{re.escape(alias)}\b", lower):
+                browser = alias
+                break
+
+        for name, url in _KNOWN_WEB_PLATFORMS.items():
+            if re.search(rf"\b{re.escape(name)}\b", lower):
+                res = (
+                    self._controller.open_url(url, browser=browser)
+                    if browser
+                    else self._controller.open_url(url)
+                )
+                return [res]
+
+        goal_match = _OFFLINE_BROWSER_GOAL_RE.match(text)
+        if goal_match:
+            target_browser = goal_match.group(1).strip().lower()
+            raw_goal = goal_match.group(2).strip().rstrip(".!?")
+            cleaned_goal = _OFFLINE_GOAL_FILLER_RE.sub("", raw_goal).strip() or raw_goal
+            if re.match(r"^(?:https?://|[a-z0-9-]+\.[a-z]{2,})", cleaned_goal.lower()):
+                return [self._controller.open_url(cleaned_goal, browser=target_browser)]
+            return [self._controller.web_search(cleaned_goal, browser=target_browser)]
+
+        if router is not None and re.search(r"\b(?:and|then)\b|;", lower):
+            parts = [
+                p.strip(" ,.")
+                for p in re.split(r"\s*(?:;|\b(?:and|then)\b)\s*", text, flags=re.IGNORECASE)
+                if p.strip(" ,.")
+            ]
+            if len(parts) > 1:
+                results: list[ActionResult] = []
+                for part in parts[:4]:
+                    res = router.try_execute(part)
+                    if res is not None:
+                        results.append(res)
+                if results:
+                    return results
+
+        return []
 
     @staticmethod
     def format_results_for_brain(results: list[ActionResult]) -> str:
@@ -494,6 +850,10 @@ class ActionAgent:
     def format_results_for_user(results: list[ActionResult]) -> str:
         lines: list[str] = []
         for res in results:
-            prefix = "Done" if res.success else ("Blocked" if not res.approved else "Issue")
-            lines.append(f"{prefix} ({res.action_name}): {res.message}")
+            if res.success:
+                lines.append(res.message)
+            elif not res.approved:
+                lines.append(f"Blocked: {res.message}")
+            else:
+                lines.append(f"Couldn't complete that: {res.message}")
         return "\n".join(lines)

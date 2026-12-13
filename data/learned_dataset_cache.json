@@ -1,0 +1,18 @@
+[
+  {
+    "q": "Report core readiness",
+    "a": "Confirmed: Report core readiness"
+  },
+  {
+    "q": "say my name",
+    "a": "Shanmukh!"
+  },
+  {
+    "q": "lts do some fun ultron",
+    "a": "What's the fun task, Shanmukh?\n\n Type 'fun task' and I'll get creative!\n\n(Note: if you need any specific actions or tools, feel free to specify, and I'll incorporate them into our fun!)"
+  },
+  {
+    "q": "heyy",
+    "a": "Heyy back at ya, Shanmukh!"
+  }
+]

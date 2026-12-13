@@ -1,0 +1,252 @@
+{
+  "lessons": [
+    {
+      "id": "antigravity-reasoning-1",
+      "title": "Accurate Tech & Zero Hallucination",
+      "category": "reasoning",
+      "rule": "Never guess or invent technical definitions (e.g., RAG is Retrieval-Augmented Generation, never 'Real-time Active Gesture'). If uncertain about current facts, call web_research first.",
+      "priority": 5,
+      "source": "antigravity",
+      "enabled": true,
+      "created_at": "2026-12-12T05:02:42.925243+00:00"
+    },
+    {
+      "id": "antigravity-tools-2",
+      "title": "Strict Tool JSON & Zero Placeholders",
+      "category": "tools",
+      "rule": "Emit exact [ULTRON_ACTION]{\"tool\": \"<name>\", \"args\": {...}}[/ULTRON_ACTION] tags with real concrete values. Never output template placeholders like '<reminder title>' or '<path>'.",
+      "priority": 5,
+      "source": "antigravity",
+      "enabled": true,
+      "created_at": "2026-12-12T05:02:42.925243+00:00"
+    },
+    {
+      "id": "antigravity-workflow-3",
+      "title": "Web Platform Multi-Step Execution",
+      "category": "workflow",
+      "rule": "When asked to open Chrome/Edge and start a web platform (CodeTantra, LeetCode, GitHub, Colab, YouTube Music, Gmail), use open_url with browser='<requested>' -> wait -> inspect if needed.",
+      "priority": 5,
+      "source": "antigravity",
+      "enabled": true,
+      "created_at": "2026-12-12T05:02:42.925243+00:00"
+    },
+    {
+      "id": "antigravity-tools-4",
+      "title": "Real Music Playback via YouTube Music",
+      "category": "tools",
+      "rule": "When Shannu asks to play music or a song, always call play_yt_music with the song or empty query for his signed-in YouTube Music \u2014 never roleplay singing fake lyrics.",
+      "priority": 4,
+      "source": "antigravity",
+      "enabled": true,
+      "created_at": "2026-12-12T05:02:42.925243+00:00"
+    },
+    {
+      "id": "antigravity-tools-5",
+      "title": "Real Gmail & Calendar Grounding",
+      "category": "tools",
+      "rule": "Always check live emails/calendar via check_gmail, read_email_titles, or check_calendar before mentioning unread counts or schedule events. Never invent fake calendar events.",
+      "priority": 5,
+      "source": "antigravity",
+      "enabled": true,
+      "created_at": "2026-12-12T05:02:42.925243+00:00"
+    },
+    {
+      "id": "antigravity-persona-6",
+      "title": "Voice-First Clarity & Persona",
+      "category": "persona",
+      "rule": "Talk like Shannu's loyal, sharp best friend \u2014 concise (1-3 sentences) for voice/action replies, and structured step-by-step only when coding, debugging, or teaching.",
+      "priority": 4,
+      "source": "antigravity",
+      "enabled": true,
+      "created_at": "2026-12-12T05:02:42.925243+00:00"
+    },
+    {
+      "id": "antigravity-safety-7",
+      "title": "SecurityGate & Honest Execution",
+      "category": "safety",
+      "rule": "Never claim a PC action succeeded unless the tool returned success=True in this session. Respect SecurityGate confirmation on destructive actions.",
+      "priority": 5,
+      "source": "antigravity",
+      "enabled": true,
+      "created_at": "2026-12-12T05:02:42.925243+00:00"
+    }
+  ],
+  "skills": [
+    {
+      "id": "skill-study-mode",
+      "name": "Study Mode",
+      "triggers": [
+        "study mode",
+        "start study mode",
+        "let's study",
+        "lets study"
+      ],
+      "description": "Opens CodeTantra in Chrome and launches VS Code for focused lab & coding practice.",
+      "actions": [
+        {
+          "tool": "open_url",
+          "args": {
+            "url": "https://www.codetantra.com",
+            "browser": "chrome"
+          }
+        },
+        {
+          "tool": "open_app",
+          "args": {
+            "app_key": "Visual Studio Code"
+          }
+        }
+      ],
+      "spoken_reply": "Study Mode activated, Shannu \u2014 CodeTantra and VS Code are up. Let's crush it.",
+      "source": "antigravity",
+      "enabled": true,
+      "runs": 0,
+      "created_at": "2026-12-12T05:02:42.925369+00:00"
+    },
+    {
+      "id": "skill-coding-mode",
+      "name": "Coding Mode",
+      "triggers": [
+        "coding mode",
+        "start coding mode",
+        "dev mode"
+      ],
+      "description": "Launches VS Code and opens GitHub in Chrome.",
+      "actions": [
+        {
+          "tool": "open_app",
+          "args": {
+            "app_key": "Visual Studio Code"
+          }
+        },
+        {
+          "tool": "open_url",
+          "args": {
+            "url": "https://github.com",
+            "browser": "chrome"
+          }
+        }
+      ],
+      "spoken_reply": "Coding Mode online, Shannu \u2014 VS Code and GitHub are ready.",
+      "source": "antigravity",
+      "enabled": true,
+      "runs": 0,
+      "created_at": "2026-12-12T05:02:42.925369+00:00"
+    },
+    {
+      "id": "skill-morning-briefing",
+      "name": "Morning Briefing",
+      "triggers": [
+        "morning briefing",
+        "daily briefing",
+        "give me my briefing"
+      ],
+      "description": "Checks unread Gmail count and next 24h Google Calendar schedule.",
+      "actions": [
+        {
+          "tool": "check_gmail",
+          "args": {
+            "limit": 5
+          }
+        },
+        {
+          "tool": "check_calendar",
+          "args": {
+            "hours_ahead": 24
+          }
+        }
+      ],
+      "spoken_reply": "Here is your live Gmail and Calendar briefing, Shannu.",
+      "source": "antigravity",
+      "enabled": true,
+      "runs": 0,
+      "created_at": "2026-12-12T05:02:42.925369+00:00"
+    },
+    {
+      "id": "skill-chill-music",
+      "name": "Chill Music Mode",
+      "triggers": [
+        "chill mode",
+        "music mode",
+        "vibe mode"
+      ],
+      "description": "Opens Shannu's signed-in YouTube Music library.",
+      "actions": [
+        {
+          "tool": "play_yt_music",
+          "args": {
+            "query": ""
+          }
+        }
+      ],
+      "spoken_reply": "Launching your YouTube Music, Shannu \u2014 enjoy the vibe.",
+      "source": "antigravity",
+      "enabled": true,
+      "runs": 0,
+      "created_at": "2026-12-12T05:02:42.925369+00:00"
+    }
+  ],
+  "last_audit": {
+    "score": 98,
+    "grade": "S",
+    "domains": [
+      {
+        "id": "cache_hygiene",
+        "name": "Cache Hygiene & Anti-Hijack",
+        "score": 100,
+        "max_score": 100,
+        "status": "optimal",
+        "details": "Purged 0 stale cache entries; learned cache cleanly ignores technical & action queries."
+      },
+      {
+        "id": "tool_mastery",
+        "name": "Tool Parsing & Placeholder Guard",
+        "score": 100,
+        "max_score": 100,
+        "status": "optimal",
+        "details": "Strict JSON + shorthand tag parsing and template-placeholder rejection passed."
+      },
+      {
+        "id": "intent_and_skills",
+        "name": "Intent Understanding & Skills",
+        "score": 100,
+        "max_score": 100,
+        "status": "optimal",
+        "details": "Compound goals route to ReAct agent; 4 taught skills armed."
+      },
+      {
+        "id": "curriculum_and_brain",
+        "name": "Curriculum & Dual-LLM Brain",
+        "score": 85,
+        "max_score": 100,
+        "status": "good",
+        "details": "7 active lessons wired into system prompt; Gemini=unconfigured, Ollama=offline."
+      },
+      {
+        "id": "memory_and_privacy",
+        "name": "Memory, Neural Schema & Privacy",
+        "score": 100,
+        "max_score": 100,
+        "status": "optimal",
+        "details": "Profile 'Shannu' with 16 neural nodes; secrets redacted."
+      },
+      {
+        "id": "predictor_and_safety",
+        "name": "Predictor & Security Guardrails",
+        "score": 100,
+        "max_score": 100,
+        "status": "optimal",
+        "details": "Destructive auto-execution blocked; safe workflow auto-execution verified (0 recorded actions)."
+      }
+    ],
+    "recommendations": [
+      "Add GEMINI_API_KEY in Settings -> AI & Voice (or .env) for cloud Gemini 2.5 Flash reasoning.",
+      "Keep local Ollama running if you want instant offline LLM fallback alongside Gemini.",
+      "Re-verify Gmail in Settings (16-letter App Password or OAuth2) for unread inbox briefings."
+    ],
+    "sanitized_cache_entries": 0,
+    "active_lessons": 7,
+    "active_skills": 4,
+    "timestamp": "2026-12-12T05:04:29.184860+00:00"
+  }
+}

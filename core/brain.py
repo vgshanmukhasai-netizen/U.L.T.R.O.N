@@ -19,6 +19,7 @@ from core.events import EventBus, EventType
 from core.system_intel import format_telemetry_context, get_system_snapshot
 
 if TYPE_CHECKING:
+    from core.tutor_engine import TutorEngine
     from memory.manager import MemoryManager
 
 _log = logging.getLogger("ultron.brain")
@@ -152,6 +153,17 @@ class OllamaProvider:
                 resp.raise_for_status()
                 data = resp.json()
                 models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+                if models and self.model_name not in models and f"{self.model_name}:latest" not in models:
+                    prefix = self.model_name.split(":")[0]
+                    matched = next(
+                        (m for m in models if m.split(":")[0] == prefix and "embed" not in m.lower()),
+                        None,
+                    )
+                    if matched is None:
+                        matched = next((m for m in models if "embed" not in m.lower()), None)
+                    if matched is not None:
+                        _log.info("Auto-selected local Ollama model '%s' (configured '%s' not found)", matched, self.model_name)
+                        self.model_name = matched
                 return True, models
         except httpx.HTTPError:
             return False, []
@@ -220,10 +232,12 @@ class UltronBrain:
         gemini_provider: GeminiProvider | None = None,
         ollama_provider: OllamaProvider | None = None,
         memory_manager: "MemoryManager | None" = None,
+        tutor_engine: "TutorEngine | None" = None,
     ) -> None:
         self._settings = settings or get_settings()
         self._event_bus = event_bus
         self._memory_manager = memory_manager
+        self._tutor_engine = tutor_engine
         self._gemini = gemini_provider or GeminiProvider(
             api_key=self._settings.gemini_api_key,
             model_name=self._settings.gemini_model,
@@ -260,7 +274,7 @@ class UltronBrain:
                 reachable, _ = self._ollama.probe(timeout=0.6) if hasattr(self._ollama, "probe") else (self._ollama.is_available(), [])
                 if reachable:
                     if hasattr(self._ollama, "_base_url"):
-                        with httpx.Client(timeout=3.0) as client:
+                        with httpx.Client(timeout=15.0) as client:
                             client.post(
                                 f"{self._ollama._base_url}/api/generate",
                                 json={"model": self._ollama.model_name, "prompt": "", "keep_alive": "10m"},
@@ -291,6 +305,22 @@ class UltronBrain:
             daemon=True,
             name="ultron-brain-warmup",
         ).start()
+
+    def unload_local_model_async(self) -> None:
+        """Ask Ollama to unload local weights (keep_alive=0) to free RAM/VRAM while sleeping."""
+        def _worker() -> None:
+            if not hasattr(self._ollama, "_base_url"):
+                return
+            try:
+                with httpx.Client(timeout=2.0) as client:
+                    client.post(
+                        f"{self._ollama._base_url}/api/generate",
+                        json={"model": self._ollama.model_name, "prompt": "", "keep_alive": 0},
+                    )
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True, name="ultron-ollama-unload").start()
 
     @property
     def active_personality(self) -> dict[str, str]:
@@ -345,6 +375,10 @@ class UltronBrain:
             active_preference=self._preference,
         )
 
+    def set_tutor_engine(self, tutor_engine: "TutorEngine | None") -> None:
+        """Attach or replace the persistent TutorEngine curriculum."""
+        self._tutor_engine = tutor_engine
+
     def _build_system_prompt(self, include_telemetry: bool, include_tools: bool = False) -> str:
         personality = self.active_personality
         sections = [ULTRON_SYSTEM_PROMPT, personality["directive"]]
@@ -352,6 +386,8 @@ class UltronBrain:
             from core.action_agent import TOOLS_SYSTEM_INSTRUCTIONS
 
             sections.append(TOOLS_SYSTEM_INSTRUCTIONS)
+        if self._tutor_engine is not None:
+            sections.append(self._tutor_engine.format_prompt_context(include_tools=include_tools))
         if self._memory_manager is not None:
             memory_ctx = self._memory_manager.store.format_memory_context()
             if memory_ctx:
@@ -368,14 +404,27 @@ class UltronBrain:
         provider: str = "",
         model: str = "",
     ) -> None:
+        from core.action_agent import strip_action_markup
+
+        clean_reply = strip_action_markup(assistant_reply) or "Done."
         self.history.append(ChatMessage(role="user", content=user_input))
-        self.history.append(ChatMessage(role="assistant", content=assistant_reply))
+        self.history.append(ChatMessage(role="assistant", content=clean_reply))
         max_messages = max(2, self._settings.max_history_turns * 2)
         if len(self.history) > max_messages:
             self.history = self.history[-max_messages:]
         if self._memory_manager is not None:
             self._memory_manager.store.save_message("user", user_input)
-            self._memory_manager.store.save_message("assistant", assistant_reply, provider=provider, model=model)
+            self._memory_manager.store.save_message("assistant", clean_reply, provider=provider, model=model)
+
+    def record_turn(
+        self,
+        user_input: str,
+        assistant_reply: str,
+        provider: str = "",
+        model: str = "",
+    ) -> None:
+        """Persist a single clean user/assistant turn to working memory and MongoDB."""
+        self._append_turn(user_input, assistant_reply, provider=provider, model=model)
 
     def _emit(self, event_type: EventType, payload: dict[str, object]) -> None:
         if self._event_bus is not None:
@@ -386,6 +435,8 @@ class UltronBrain:
         user_input: str,
         include_telemetry: bool = False,
         include_tools: bool = False,
+        record_history: bool = True,
+        extra_messages: list[ChatMessage] | None = None,
     ) -> BrainResponse:
         cleaned = user_input.strip()
         if not cleaned:
@@ -400,7 +451,7 @@ class UltronBrain:
         self._emit(EventType.BRAIN_THINKING, {"preference": self._preference})
 
         system_prompt = self._build_system_prompt(include_telemetry, include_tools=include_tools)
-        pending_messages = [*self.history, ChatMessage(role="user", content=cleaned)]
+        pending_messages = [*self.history, *(extra_messages or []), ChatMessage(role="user", content=cleaned)]
 
         order: list[Literal["gemini", "ollama"]] = (
             ["ollama", "gemini"] if self._preference == "ollama" else ["gemini", "ollama"]
@@ -430,7 +481,8 @@ class UltronBrain:
                 reply = provider.generate(pending_messages, system_prompt)
                 latency_ms = int((time.perf_counter() - start) * 1000)
                 self._warmup_state = "gemini_ready" if provider_name == "gemini" else "ollama_ready"
-                self._append_turn(cleaned, reply, provider=provider_name, model=provider.model_name)
+                if record_history:
+                    self._append_turn(cleaned, reply, provider=provider_name, model=provider.model_name)
                 response = BrainResponse(
                     text=reply,
                     provider=provider_name,

@@ -324,10 +324,126 @@ class MongoMemoryStore:
             if profile.preferences.get("role") != "System Administrator":
                 profile.preferences["role"] = "System Administrator"
                 changed = True
+            if profile.preferences.get("youtube_music") != "https://music.youtube.com/":
+                profile.preferences["youtube_music"] = "https://music.youtube.com/"
+                changed = True
             if not any(f.lower() == admin_fact.lower() for f in profile.facts):
                 profile.facts.insert(0, admin_fact)
                 changed = True
             return self._save_profile(profile) if changed else profile
+
+    def get_autonomous_state(self) -> dict[str, Any]:
+        """Load persisted scheduled tasks & birthday wish tracking from MongoDB/fallback."""
+        with self._lock:
+            if self._backend == "mongodb" and self._db is not None:
+                try:
+                    doc = self._db["autonomous_state"].find_one({"_id": "scheduler"}, {"_id": 0})
+                    if isinstance(doc, dict):
+                        return doc
+                except PyMongoError as exc:
+                    self._fallback_to_local(exc)
+            data = self._read_fallback()
+            state = data.get("autonomous_state")
+            return dict(state) if isinstance(state, dict) else {}
+
+    def save_autonomous_state(self, state: dict[str, Any]) -> None:
+        """Persist scheduled tasks & birthday wish state to MongoDB/fallback."""
+        payload = dict(state or {})
+        with self._lock:
+            if self._backend == "mongodb" and self._db is not None:
+                try:
+                    self._db["autonomous_state"].update_one(
+                        {"_id": "scheduler"},
+                        {"$set": payload},
+                        upsert=True,
+                    )
+                    return
+                except PyMongoError as exc:
+                    self._fallback_to_local(exc)
+            data = self._read_fallback()
+            data["autonomous_state"] = payload
+            self._write_fallback(data)
+
+    def get_prediction_state(self) -> dict[str, Any]:
+        """Load persisted behavioral prediction transitions and habits from MongoDB/fallback."""
+        with self._lock:
+            if self._backend == "mongodb" and self._db is not None:
+                try:
+                    doc = self._db["prediction_state"].find_one({"_id": "predictor"}, {"_id": 0})
+                    if isinstance(doc, dict):
+                        return doc
+                except PyMongoError as exc:
+                    self._fallback_to_local(exc)
+            data = self._read_fallback()
+            state = data.get("prediction_state")
+            return dict(state) if isinstance(state, dict) else {}
+
+    def save_prediction_state(self, state: dict[str, Any]) -> None:
+        """Persist behavioral prediction transitions and habits to MongoDB/fallback."""
+        payload = dict(state or {})
+        with self._lock:
+            if self._backend == "mongodb" and self._db is not None:
+                try:
+                    self._db["prediction_state"].update_one(
+                        {"_id": "predictor"},
+                        {"$set": payload},
+                        upsert=True,
+                    )
+                    return
+                except PyMongoError as exc:
+                    self._fallback_to_local(exc)
+            data = self._read_fallback()
+            data["prediction_state"] = payload
+            self._write_fallback(data)
+
+    def get_yt_track(self, query: str) -> dict[str, str] | None:
+        """Look up a previously cached YouTube Music track URL in MongoDB/fallback."""
+        key = " ".join((query or "").strip().lower().split())
+        if not key:
+            return None
+        with self._lock:
+            if self._backend == "mongodb" and self._db is not None:
+                try:
+                    doc = self._db["yt_music_tracks"].find_one({"_id": key}, {"_id": 0})
+                    if isinstance(doc, dict) and doc.get("url"):
+                        return {k: str(v) for k, v in doc.items()}
+                except PyMongoError as exc:
+                    self._fallback_to_local(exc)
+            data = self._read_fallback()
+            tracks = data.get("yt_music_tracks", {})
+            if isinstance(tracks, dict) and isinstance(tracks.get(key), dict) and tracks[key].get("url"):
+                return {k: str(v) for k, v in tracks[key].items()}
+        return None
+
+    def save_yt_track(self, query: str, video_id: str, url: str, label: str = "") -> None:
+        """Cache a resolved YouTube Music track in MongoDB/fallback for instant playback."""
+        key = " ".join((query or "").strip().lower().split())
+        if not key or not url:
+            return
+        entry = {
+            "video_id": video_id,
+            "url": url,
+            "label": label or query.strip(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with self._lock:
+            if self._backend == "mongodb" and self._db is not None:
+                try:
+                    self._db["yt_music_tracks"].update_one(
+                        {"_id": key},
+                        {"$set": entry},
+                        upsert=True,
+                    )
+                    return
+                except PyMongoError as exc:
+                    self._fallback_to_local(exc)
+            data = self._read_fallback()
+            tracks = data.get("yt_music_tracks")
+            if not isinstance(tracks, dict):
+                tracks = {}
+            tracks[key] = entry
+            data["yt_music_tracks"] = tracks
+            self._write_fallback(data)
 
     def format_memory_context(self) -> str:
         profile = self.get_profile()

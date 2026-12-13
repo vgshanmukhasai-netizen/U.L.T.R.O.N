@@ -14,8 +14,11 @@ import ChatDock from './components/ChatDock.jsx';
 import SystemPanel from './components/SystemPanel.jsx';
 import VoiceOverlay from './components/VoiceOverlay.jsx';
 import SecurityModal from './components/SecurityModal.jsx';
+import ScreenCopilotModal from './components/ScreenCopilotModal.jsx';
 import PersonalityTransition from './components/PersonalityTransition.jsx';
 import OverviewPage from './pages/OverviewPage.jsx';
+import NeuralSchemaPage from './pages/NeuralSchemaPage.jsx';
+import TutorPage from './pages/TutorPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
 import AgentsPage from './pages/AgentsPage.jsx';
 import MemoryPage from './pages/MemoryPage.jsx';
@@ -58,11 +61,16 @@ export default function App() {
 
   const [voiceModeOpen, setVoiceModeOpen] = useState(false);
   const [voiceState, setVoiceState] = useState('idle');
+  const [sleeping, setSleeping] = useState(false);
   const voiceLevelRef = useRef(0);
   const [recognizedText, setRecognizedText] = useState('');
   const [micMuted, setMicMuted] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [securityRequest, setSecurityRequest] = useState(null);
+  const [screenProposal, setScreenProposal] = useState(null);
+  const [predictions, setPredictions] = useState([]);
+  const [predictorMetrics, setPredictorMetrics] = useState({});
+  const [neuralPulses, setNeuralPulses] = useState([]);
   const [holoCommand, setHoloCommand] = useState(null);
 
   const wsRef = useRef(null);
@@ -96,6 +104,15 @@ export default function App() {
       setCpuHistory((prev) => [...prev.slice(-19), Math.round(data.system.cpu_percent || 0)]);
       setRamHistory((prev) => [...prev.slice(-19), Math.round(data.system.ram_percent || 0)]);
     }
+    if (data?.power && typeof data.power.sleeping === 'boolean') {
+      setSleeping(data.power.sleeping);
+    }
+    if (Array.isArray(data?.predictor?.predictions)) {
+      setPredictions(data.predictor.predictions);
+    }
+    if (data?.predictor?.metrics) {
+      setPredictorMetrics(data.predictor.metrics);
+    }
   }, []);
 
   const refreshInitial = useCallback(async () => {
@@ -108,6 +125,9 @@ export default function App() {
       ]);
       setBackendLive(true);
       pushTelemetrySample(statusData);
+      if (statusData?.vision?.pending_proposal) {
+        setScreenProposal(statusData.vision.pending_proposal);
+      }
       setMemory(memData);
       setAgents(agentsData.agents || []);
       setHistory(histData.messages || []);
@@ -162,9 +182,25 @@ export default function App() {
             setMemory(payload.memory);
           } else if (payload.type === 'security_request' && payload.data) {
             setSecurityRequest(payload.data);
+          } else if (payload.type === 'screen_proposal' && payload.data) {
+            setScreenProposal(payload.data);
+          } else if (payload.type === 'screen_proposal_resolved') {
+            setScreenProposal((prev) => (prev?.proposal_id === payload.proposal_id ? null : prev));
+          } else if (payload.type === 'predictions_update') {
+            if (Array.isArray(payload.predictions)) setPredictions(payload.predictions);
+            if (payload.metrics) setPredictorMetrics(payload.metrics);
+          } else if (payload.type === 'neural_pulse' && payload.pulse) {
+            setNeuralPulses((prev) => {
+              if (prev.some((p) => p.id === payload.pulse.id)) return prev;
+              return [payload.pulse, ...prev].slice(0, 40);
+            });
+          } else if (payload.type === 'navigate' && payload.page) {
+            setActivePage(payload.page);
           } else if (payload.type === 'holo_control' && payload.data) {
             setHoloCommand({ ...payload.data, ts: Date.now() });
             setActivePage('holo');
+          } else if (payload.type === 'power_state') {
+            setSleeping(Boolean(payload.sleeping));
           } else if (payload.type === 'activity' && payload.activity) {
             setTelemetry((prev) => ({
               ...prev,
@@ -286,6 +322,12 @@ export default function App() {
     await apiPost(`/api/window/${action}`).catch(() => {});
   };
 
+  const handleSleep = async () => {
+    setSleeping(true);
+    if (!backendLive) return;
+    await apiPost('/api/power/sleep', {}).catch(() => {});
+  };
+
   const handleToggleAgent = async (agentId) => {
     if (!backendLive) return;
     await apiPost(`/api/agents/${agentId}/toggle`);
@@ -307,6 +349,57 @@ export default function App() {
     await apiPost(`/api/security/${requestId}/decision`, { approved }).catch(() => {});
   };
 
+  const handleToggleScreenWatch = async (enabled) => {
+    if (!backendLive) return;
+    const res = await apiPost('/api/vision/watcher', { enabled }).catch(() => null);
+    if (res?.vision) {
+      setTelemetry((prev) => ({ ...prev, vision: res.vision }));
+    }
+  };
+
+  const handleUpdateWatcher = async (payload) => {
+    if (!backendLive) return null;
+    const res = await apiPost('/api/vision/watcher', payload);
+    if (res?.vision) {
+      setTelemetry((prev) => ({ ...prev, vision: res.vision }));
+    }
+    if (res?.proposal) {
+      setScreenProposal(res.proposal);
+    }
+    return res;
+  };
+
+  const handleScreenProposalDecision = async (proposalId, approved) => {
+    setScreenProposal(null);
+    await apiPost(`/api/vision/proposals/${proposalId}/decision`, { approved }).catch(() => {});
+  };
+
+  const handleToggleFullControl = async (enabled) => {
+    if (!backendLive) return;
+    const res = await apiPost('/api/control/full', { enabled }).catch(() => null);
+    if (res?.predictor) {
+      setTelemetry((prev) => ({
+        ...prev,
+        security: res.security || prev.security,
+        predictor: res.predictor,
+      }));
+      if (Array.isArray(res.predictor.predictions)) setPredictions(res.predictor.predictions);
+      if (res.predictor.metrics) setPredictorMetrics(res.predictor.metrics);
+    }
+  };
+
+  const handleExecutePrediction = async (predictionId) => {
+    if (!backendLive) return;
+    await apiPost('/api/predictor/execute', { prediction_id: predictionId }).catch(() => {});
+  };
+
+  const handlePredictionFeedback = async (actionKey, accepted) => {
+    if (!backendLive) return;
+    const res = await apiPost('/api/predictor/feedback', { action_key: actionKey, accepted }).catch(() => null);
+    if (res?.predictions) setPredictions(res.predictions);
+    if (res?.metrics) setPredictorMetrics(res.metrics);
+  };
+
   const lastAssistantMsg = [...messages].reverse().find((m) => m.role === 'assistant')?.content || '';
   const sys = telemetry?.system || {};
 
@@ -318,12 +411,19 @@ export default function App() {
         warmupState={telemetry?.warmup_state}
         personality={personality}
         voiceState={voiceState}
+        conversationActive={Boolean(telemetry?.voice?.conversation_active)}
+        sleeping={sleeping}
         wakeEnabled={Boolean(telemetry?.voice?.wake_enabled)}
         ttsEnabled={Boolean(telemetry?.voice?.tts_enabled)}
+        screenWatchEnabled={Boolean(telemetry?.vision?.enabled)}
+        fullControlAuto={Boolean(telemetry?.predictor?.full_control_auto)}
         pinned={pinned}
         onTogglePin={handleTogglePin}
         onToggleWake={handleToggleWake}
         onToggleTts={handleToggleTts}
+        onToggleScreenWatch={handleToggleScreenWatch}
+        onToggleFullControl={handleToggleFullControl}
+        onSleep={handleSleep}
         onWindowAction={handleWindowAction}
       />
 
@@ -355,10 +455,35 @@ export default function App() {
                   onSelectPersonality={handleSelectPersonality}
                   voiceState={voiceState}
                   voiceLevelRef={voiceLevelRef}
+                  sleeping={sleeping}
+                  predictions={predictions}
+                  onExecutePrediction={handleExecutePrediction}
                   onMicClick={handleMicClick}
                   onOpenVoiceMode={() => setVoiceModeOpen(true)}
+                  onOpenNeuralSchema={() => setActivePage('neural')}
                 />
               )}
+              {activePage === 'neural' && (
+                <NeuralSchemaPage
+                  backendLive={backendLive}
+                  telemetry={telemetry}
+                  memory={memory}
+                  agents={agents}
+                  predictions={predictions}
+                  voiceState={voiceState}
+                  personality={personality}
+                  sleeping={sleeping}
+                  neuralPulses={neuralPulses}
+                  onNavigate={setActivePage}
+                  onSendChat={(text) => {
+                    setRightTab('chat');
+                    handleSend(text);
+                  }}
+                  onExecutePrediction={handleExecutePrediction}
+                  onToggleScreenWatch={handleToggleScreenWatch}
+                />
+              )}
+              {activePage === 'tutor' && <TutorPage backendLive={backendLive} />}
               {activePage === 'history' && (
                 <HistoryPage
                   history={history}
@@ -373,7 +498,7 @@ export default function App() {
                   onRunAgent={handleRunAgent}
                 />
               )}
-              {activePage === 'holo' && <HoloLabPage holoCommand={holoCommand} />}
+              {activePage === 'holo' && <HoloLabPage holoCommand={holoCommand} paused={sleeping} />}
               {activePage === 'rnd' && <RnDPage />}
               {activePage === 'tasks' && <TasksPage />}
               {activePage === 'memory' && (
@@ -386,6 +511,16 @@ export default function App() {
               )}
               {activePage === 'vision' && (
                 <VisionPage
+                  visionStatus={telemetry?.vision}
+                  onUpdateWatcher={handleUpdateWatcher}
+                  predictor={{
+                    ...(telemetry?.predictor || {}),
+                    predictions,
+                    metrics: predictorMetrics,
+                  }}
+                  onExecutePrediction={handleExecutePrediction}
+                  onPredictionFeedback={handlePredictionFeedback}
+                  onToggleFullControl={handleToggleFullControl}
                   onExecuteAutomation={(action, target) => apiPost('/api/automation/execute', { action, target })}
                   onSendChat={(text) => {
                     setRightTab('chat');
@@ -416,6 +551,7 @@ export default function App() {
                 <SettingsPage
                   telemetry={telemetry}
                   onSaveSettings={async (payload) => pushTelemetrySample(await apiPost('/api/settings', payload))}
+                  onGoogleUpdated={(status) => setTelemetry((prev) => ({ ...prev, google: status }))}
                 />
               )}
             </motion.div>
@@ -476,6 +612,8 @@ export default function App() {
             lastResponse={lastAssistantMsg}
             micMuted={micMuted}
             wakeEnabled={Boolean(telemetry?.voice?.wake_enabled)}
+            sttEngine={telemetry?.voice?.stt_engine || 'faster-whisper'}
+            conversationActive={Boolean(telemetry?.voice?.conversation_active)}
             onToggleMute={() => setMicMuted((m) => !m)}
             onListenNow={handleMicClick}
             onToggleWake={handleToggleWake}
@@ -485,6 +623,7 @@ export default function App() {
       </AnimatePresence>
 
       <SecurityModal request={securityRequest} onDecision={handleSecurityDecision} />
+      <ScreenCopilotModal proposal={screenProposal} onDecision={handleScreenProposalDecision} />
     </div>
   );
 }

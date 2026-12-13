@@ -16,10 +16,14 @@ import {
   Box,
   FlaskConical,
   CalendarClock,
+  Network,
+  GraduationCap,
 } from 'lucide-react';
 
 export const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'neural', label: 'Neural Schema', icon: Network },
+  { id: 'tutor', label: 'Tutor Studio', icon: GraduationCap },
   { id: 'new_chat', label: 'New Conversation', icon: MessageSquarePlus },
   { id: 'history', label: 'History', icon: History },
   { id: 'agents', label: 'AI Agents', icon: Bot },

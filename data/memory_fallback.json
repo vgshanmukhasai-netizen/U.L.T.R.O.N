@@ -1,0 +1,34 @@
+{
+  "profile": {
+    "operator_name": "Shannu",
+    "role": "System Administrator",
+    "facts": [
+      "Shannu is the System Administrator of this Windows OS."
+    ],
+    "preferences": {
+      "admin": "Shannu",
+      "role": "System Administrator",
+      "youtube_music": "https://music.youtube.com/"
+    },
+    "updated_at": "2026-12-12T05:02:42.907906Z"
+  },
+  "conversations": [],
+  "action_logs": [],
+  "autonomous_state": {
+    "last_birthday_wished_year": 2026,
+    "tasks": [
+      {
+        "id": "4242e609",
+        "title": "Happy Birthday! \ud83c\udf82",
+        "command": "play Happy Birthday song on yt music",
+        "kind": "birthday",
+        "run_at": "2026-12-05T18:30:00Z",
+        "local_time_str": "12:00 AM",
+        "interval_minutes": null,
+        "enabled": true,
+        "completed": true,
+        "last_run_at": "2026-12-05T18:30:00.470465Z"
+      }
+    ]
+  }
+}

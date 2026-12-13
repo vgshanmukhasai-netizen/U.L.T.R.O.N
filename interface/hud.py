@@ -627,7 +627,7 @@ class UltronHUDWindow(QMainWindow):
                 self.bridge.memory_changed.emit()
 
             action_result = self._router.try_execute(text)
-            if action_result is not None:
+            if action_result is not None and (action_result.success or not action_result.approved):
                 badge = f"OS CONTROL · {action_result.action_name.upper()}"
                 reply_text = action_result.message
                 if mem_updates:

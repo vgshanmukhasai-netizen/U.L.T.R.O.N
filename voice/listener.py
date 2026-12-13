@@ -1,4 +1,4 @@
-"""Background wake-word listener with phonetic/fuzzy matching and continuous mic stream."""
+"""Background wake-word listener & hands-free continuous voice conversation manager."""
 
 from collections.abc import Callable
 from difflib import SequenceMatcher
@@ -13,24 +13,62 @@ _log = logging.getLogger("ultron.voice.listener")
 
 _PHONETIC_WAKE_VARIANTS = (
     "hey ultron",
+    "hi ultron",
+    "ok ultron",
+    "okay ultron",
     "hey altron",
+    "hi altron",
     "hey ultra",
     "hey electron",
     "hey eltron",
     "hey old tron",
     "hey all tron",
+    "hey all turn",
+    "hey alton",
+    "hey alter",
+    "hey proton",
     "hey ultran",
     "hey alter on",
     "hey al tron",
     "a ultron",
     "ultron",
     "altron",
+    "eltron",
 )
 
 _GREETING_PREFIXES = {"hey", "hay", "hi", "ok", "okay", "a"}
+_SLEEP_COMMANDS = {
+    "go to sleep",
+    "go to sleep ultron",
+    "stop listening",
+    "sleep ultron",
+    "that is all",
+    "thats all",
+    "bye ultron",
+    "goodnight ultron",
+    "cancel voice",
+}
+
+_DIRECT_WAKEUP_PHRASES = (
+    "wake up ultron",
+    "ultron wake up",
+    "get up ultron",
+)
+
+_SLEEP_ONLY_WAKEUP_PHRASES = (
+    "wake up",
+    "get up",
+    "i'm back",
+    "im back",
+    "i am back",
+)
 
 
-def extract_wake_command(transcript: str, wake_word: str = "hey ultron") -> tuple[bool, str]:
+def extract_wake_command(
+    transcript: str,
+    wake_word: str = "hey ultron",
+    allow_bare_wakeup: bool = False,
+) -> tuple[bool, str]:
     """Check if transcript contains the wake phrase (or phonetic/fuzzy match) and return (triggered, command)."""
     text = transcript.strip()
     if not text:
@@ -39,6 +77,13 @@ def extract_wake_command(transcript: str, wake_word: str = "hey ultron") -> tupl
     candidates: list[str] = []
     if wake_word.strip():
         candidates.append(wake_word.strip().lower())
+    for phrase in _DIRECT_WAKEUP_PHRASES:
+        if phrase not in candidates:
+            candidates.append(phrase)
+    if allow_bare_wakeup:
+        for phrase in _SLEEP_ONLY_WAKEUP_PHRASES:
+            if phrase not in candidates:
+                candidates.append(phrase)
     for variant in _PHONETIC_WAKE_VARIANTS:
         if variant not in candidates:
             candidates.append(variant)
@@ -50,17 +95,16 @@ def extract_wake_command(transcript: str, wake_word: str = "hey ultron") -> tupl
             remainder = text[match.end():].strip()
             return True, remainder
 
-    # Word-level fuzzy match against "ultron" for slight accent/STT drift
     tokens = list(re.finditer(r"[A-Za-z]+", text))
     for idx, tok in enumerate(tokens):
         word = tok.group(0).lower()
         if len(word) < 4:
             continue
         ratio = SequenceMatcher(None, word, "ultron").ratio()
-        if ratio >= 0.74:
+        if ratio >= 0.72:
             remainder = text[tok.end():].lstrip(" ,:;.!?")
             return True, remainder
-        if idx > 0 and tokens[idx - 1].group(0).lower() in _GREETING_PREFIXES and ratio >= 0.66:
+        if idx > 0 and tokens[idx - 1].group(0).lower() in _GREETING_PREFIXES and ratio >= 0.62:
             remainder = text[tok.end():].lstrip(" ,:;.!?")
             return True, remainder
 
@@ -68,7 +112,7 @@ def extract_wake_command(transcript: str, wake_word: str = "hey ultron") -> tupl
 
 
 class WakeWordListener:
-    """Continuously listens in a background thread for the configured wake phrase."""
+    """Continuously listens for wake phrase AND sustains active hands-free voice conversations."""
 
     def __init__(
         self,
@@ -76,23 +120,41 @@ class WakeWordListener:
         wake_word: str = "hey ultron",
         on_wake: Callable[[], None] | None = None,
         on_command: Callable[[str], None] | None = None,
+        on_sleep: Callable[[], None] | None = None,
         on_level: Callable[[float], None] | None = None,
         is_paused: Callable[[], bool] | None = None,
+        is_echo: Callable[[str], bool] | None = None,
+        is_sleeping: Callable[[], bool] | None = None,
     ) -> None:
         self._recognizer = recognizer
         self._wake_word = wake_word
         self._on_wake = on_wake
         self._on_command = on_command
+        self._on_sleep = on_sleep
         self._on_level = on_level
         self._is_paused = is_paused
+        self._is_echo = is_echo
+        self._is_sleeping = is_sleeping
 
         self._stop_event = threading.Event()
         self._follow_up_active = threading.Event()
+        self._conversation_until: float = 0.0
         self._thread: threading.Thread | None = None
 
     @property
     def is_running(self) -> bool:
         return self._thread is not None and self._thread.is_alive() and not self._stop_event.is_set()
+
+    @property
+    def in_conversation(self) -> bool:
+        return time.monotonic() < self._conversation_until
+
+    def extend_conversation(self, seconds: float = 18.0) -> None:
+        """Keep hands-free follow-up conversation open so user doesn't need to repeat wake word."""
+        self._conversation_until = max(self._conversation_until, time.monotonic() + max(1.0, float(seconds)))
+
+    def exit_conversation(self) -> None:
+        self._conversation_until = 0.0
 
     def set_wake_word(self, wake_word: str) -> None:
         if wake_word.strip():
@@ -110,46 +172,77 @@ class WakeWordListener:
 
     def stop(self) -> None:
         self._stop_event.set()
+        self._conversation_until = 0.0
         _log.info("WakeWordListener stop requested")
 
     def _handle_result(self, result: ListenResult) -> None:
         if self._stop_event.is_set() or not result.text:
             return
-
-        triggered, remainder = extract_wake_command(result.text, self._wake_word)
-        if not triggered:
+        if self._is_paused is not None and self._is_paused():
             return
 
-        if remainder:
+        cleaned = result.text.strip()
+        if self._is_echo is not None and self._is_echo(cleaned):
+            _log.debug("Ignoring self-echo STT transcript: %r", cleaned)
+            return
+        lower = re.sub(r"[^\w\s']", "", cleaned.lower()).strip()
+
+        if self.in_conversation and lower in _SLEEP_COMMANDS:
+            self.exit_conversation()
+            if self._on_sleep is not None:
+                self._on_sleep()
+            return
+
+        sleeping_now = bool(self._is_sleeping is not None and self._is_sleeping())
+        triggered, remainder = extract_wake_command(
+            cleaned,
+            self._wake_word,
+            allow_bare_wakeup=sleeping_now,
+        )
+        if triggered:
+            self.extend_conversation(18.0)
+            if remainder:
+                if self._on_command is not None:
+                    self._on_command(remainder)
+                return
+
+            if self._follow_up_active.is_set():
+                return
+
+            self._follow_up_active.set()
+            try:
+                if self._on_wake is not None:
+                    self._on_wake()
+                deadline = time.monotonic() + 2.5
+                while not self._stop_event.is_set() and time.monotonic() < deadline:
+                    if self._is_paused is None or not self._is_paused():
+                        break
+                    time.sleep(0.05)
+
+                follow_up = self._recognizer.listen_once(
+                    listen_timeout=7.5,
+                    phrase_time_limit=14.0,
+                    silence_duration=1.0,
+                    on_level=self._on_level,
+                    stop_flag=self._stop_event.is_set,
+                )
+                if follow_up.text:
+                    self.extend_conversation(18.0)
+                    if self._on_command is not None:
+                        self._on_command(follow_up.text)
+            finally:
+                self._follow_up_active.clear()
+            return
+
+        if sleeping_now:
+            # Ignore unrelated ambient room chatter until Shannu says "wake up" or "hey ultron"
+            return
+
+        # Active JARVIS hands-free conversation window: treat follow-up speech directly as a command
+        if self.in_conversation and len(cleaned) >= 2:
+            self.extend_conversation(18.0)
             if self._on_command is not None:
-                self._on_command(remainder)
-            return
-
-        if self._follow_up_active.is_set():
-            return
-
-        self._follow_up_active.set()
-        try:
-            if self._on_wake is not None:
-                self._on_wake()
-            # Brief pause so TTS greeting finishes before follow-up mic capture
-            deadline = time.monotonic() + 2.5
-            while not self._stop_event.is_set() and time.monotonic() < deadline:
-                if self._is_paused is None or not self._is_paused():
-                    break
-                time.sleep(0.05)
-
-            follow_up = self._recognizer.listen_once(
-                listen_timeout=6.0,
-                phrase_time_limit=12.0,
-                silence_duration=1.0,
-                on_level=self._on_level,
-                stop_flag=self._stop_event.is_set,
-            )
-            if follow_up.text and self._on_command is not None:
-                self._on_command(follow_up.text)
-        finally:
-            self._follow_up_active.clear()
+                self._on_command(cleaned)
 
     def _loop(self) -> None:
         def _paused() -> bool:
@@ -169,6 +262,7 @@ class WakeWordListener:
                     _log.warning("Stopping wake listener due to stream error: %s", err),
                     self._stop_event.set(),
                 ),
+                is_low_power=self._is_sleeping,
             )
             return
 

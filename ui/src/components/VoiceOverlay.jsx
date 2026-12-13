@@ -13,6 +13,8 @@ export default function VoiceOverlay({
   lastResponse,
   micMuted,
   wakeEnabled,
+  sttEngine = 'faster-whisper',
+  conversationActive = false,
   onToggleMute,
   onListenNow,
   onToggleWake,
@@ -60,7 +62,8 @@ export default function VoiceOverlay({
           <span className={`pill-badge ${voiceState === 'listening' ? 'warn' : 'gold'}`}>
             VOICE · {voiceState.toUpperCase()}
           </span>
-          <span className="pill-badge amber">Wake Word: &quot;Hey Ultron&quot;</span>
+          <span className="pill-badge amber">{sttEngine}</span>
+          {conversationActive && <span className="pill-badge gold">HANDS-FREE ACTIVE</span>}
         </div>
         <button className="btn" onClick={onClose}>
           <X size={14} />

@@ -21,7 +21,24 @@ _WAKE_RE = re.compile(r"^\s*(?:hey\s+ultron|ultron)[,:\s]+", re.IGNORECASE)
 _DISQUALIFYING_TECH_RE = re.compile(
     r"\b(code|python|react|javascript|typescript|bug|error|traceback|sql|api|docker|kubernetes|"
     r"explain|algorithm|compare|write a|generate|create a|fix|debug|refactor|summarize|translate|"
-    r"open|close|kill|delete|remove|run|powershell|brightness|volume|wifi|bluetooth|folder|file)\b",
+    r"open|close|kill|delete|remove|run|powershell|brightness|volume|wifi|bluetooth|folder|file|"
+    r"start|launch|chrome|edge|browser|website|search|google|youtube|codetantra|code tantra|play|"
+    r"type|click|help me|work on)\b",
+    re.IGNORECASE,
+)
+
+_POISONED_ANSWER_RE = re.compile(
+    r"(\[/?ULTRON_ACTION\]|i cannot create|i cannot generate|i cannot provide|"
+    r"as an ai|language model|cpu:\s*\d|ram:\s*\d|battery:\s*\d|"
+    r"according to our system's calendar|\(ringing sound\)|\(singing\)|"
+    r"real-time active gesture|status of gemini)",
+    re.IGNORECASE,
+)
+
+_NON_CACHEABLE_QUESTION_RE = re.compile(
+    r"\b(shut\s*down|restart|reboot|alarm|reminder|event|events|calendar|gmail|email|inbox|"
+    r"status|system|screen|play|song|music|sing|take over|wait|respond|today|tomorrow|"
+    r"weather|time|date|birthday|neural|cisco|gemini|ollama|explain|how to|define|admin of)\b",
     re.IGNORECASE,
 )
 
@@ -57,6 +74,7 @@ class InstantDatasetEngine:
         self._lock = RLock()
         self._intents: list[dict[str, Any]] = []
         self._learned_qa: list[dict[str, str]] = []
+        self._last_choice: dict[str, int] = {}
         self._load_dataset()
         self._load_cache()
 
@@ -100,13 +118,55 @@ class InstantDatasetEngine:
         with self._lock:
             return len(self._learned_qa)
 
+    @classmethod
+    def is_clean_qa(cls, question: str, answer: str) -> bool:
+        """Return True only if a Q&A pair is static, safe, and free of tool tags or stale telemetry."""
+        q_norm = _normalize(question)
+        clean_ans = (answer or "").strip()
+        if not q_norm or len(re.findall(r"[a-z]", q_norm)) < 3 or len(q_norm) > 140:
+            return False
+        if _NON_CACHEABLE_QUESTION_RE.search(q_norm) or _DISQUALIFYING_TECH_RE.search(q_norm):
+            return False
+        if not clean_ans or len(clean_ans) > 550:
+            return False
+        if _POISONED_ANSWER_RE.search(clean_ans):
+            return False
+        return True
+
+    def sanitize_cache(self) -> int:
+        """Remove poisoned, dynamic, or action-tagged entries from learned Q&A cache."""
+        with self._lock:
+            before = len(self._learned_qa)
+            self._learned_qa = [
+                item
+                for item in self._learned_qa
+                if self.is_clean_qa(item.get("q", ""), item.get("a", ""))
+            ]
+            removed = before - len(self._learned_qa)
+            if removed > 0:
+                self._save_cache()
+                _log.info("Sanitized %d poisoned/stale entries from learned_dataset_cache", removed)
+            return removed
+
     @staticmethod
     def _format_template(template: str, context: dict[str, Any] | None = None) -> str:
-        hour = datetime.now().hour
+        now = datetime.now()
+        hour = now.hour
         period = "Good morning" if 5 <= hour < 12 else ("Good afternoon" if 12 <= hour < 17 else "Good evening")
+        bday_display = (context or {}).get("birthday") or ""
+        bday_reply = (
+            f"Of course I remember, {((context or {}).get('admin_name') or 'Shannu')}! Your birthday is {bday_display} — I've got an exact 12:00 AM midnight wish locked in for you!"
+            if bday_display
+            else "You haven't told me your birthday yet! Just say 'my birthday is <month day>' and I'll lock it into memory and wish you right at 12:00 AM."
+        )
         values = {
             "admin_name": "Shannu",
             "time_period": period,
+            "current_time": now.strftime("%I:%M %p").lstrip("0"),
+            "current_date": now.strftime("%B %d, %Y").replace(" 0", " "),
+            "weekday": now.strftime("%A"),
+            "birthday": bday_display or "not set yet",
+            "birthday_reply": bday_reply,
             "cpu": "0",
             "ram": "0",
             "battery": "N/A",
@@ -120,6 +180,16 @@ class InstantDatasetEngine:
             return template.format(**values)
         except Exception:
             return template
+
+    def _pick_non_repeating(self, intent_id: str, responses: list[str]) -> str:
+        if len(responses) == 1:
+            return responses[0]
+        with self._lock:
+            prev_idx = self._last_choice.get(intent_id, -1)
+            indices = [i for i in range(len(responses)) if i != prev_idx]
+            idx = random.choice(indices)
+            self._last_choice[intent_id] = idx
+            return responses[idx]
 
     def try_reply(
         self,
@@ -145,14 +215,17 @@ class InstantDatasetEngine:
         # Check learned Q&A cache first for exact / high-confidence matches
         cache_threshold = 0.80 if is_cold_or_offline else 0.96
         best_cached: tuple[float, dict[str, str]] | None = None
-        with self._lock:
-            for item in self._learned_qa:
-                q_norm = _normalize(item["q"])
-                if not q_norm:
-                    continue
-                score = 1.0 if norm == q_norm else SequenceMatcher(None, norm, q_norm).ratio()
-                if score >= cache_threshold and (best_cached is None or score > best_cached[0]):
-                    best_cached = (score, item)
+        if not has_tech_terms and not _NON_CACHEABLE_QUESTION_RE.search(norm):
+            with self._lock:
+                for item in self._learned_qa:
+                    if not self.is_clean_qa(user_text, item.get("a", "")):
+                        continue
+                    q_norm = _normalize(item["q"])
+                    if not q_norm:
+                        continue
+                    score = 1.0 if norm == q_norm else SequenceMatcher(None, norm, q_norm).ratio()
+                    if score >= cache_threshold and (best_cached is None or score > best_cached[0]):
+                        best_cached = (score, item)
 
         if best_cached is not None and best_cached[0] >= 0.88:
             return DatasetMatch(
@@ -199,10 +272,11 @@ class InstantDatasetEngine:
             else:
                 responses = [str(r) for r in best_intent.get("responses", []) if r]
                 if responses:
-                    chosen = random.choice(responses)
+                    intent_id = str(best_intent.get("id", "dataset"))
+                    chosen = self._pick_non_repeating(intent_id, responses)
                     return DatasetMatch(
                         reply=self._format_template(chosen, context),
-                        intent_id=str(best_intent.get("id", "dataset")),
+                        intent_id=intent_id,
                         source="startup_dataset",
                         confidence=round(best_score, 3),
                     )
@@ -221,9 +295,7 @@ class InstantDatasetEngine:
         """Cache clean, non-transient Q&A turns from Gemini/Ollama for faster future startup."""
         q_norm = _normalize(question)
         clean_ans = answer.strip()
-        if not q_norm or not clean_ans or len(q_norm) > 140 or len(clean_ans) > 550:
-            return False
-        if _DISQUALIFYING_TECH_RE.search(q_norm) and "explain" not in q_norm:
+        if not self.is_clean_qa(question, clean_ans):
             return False
         with self._lock:
             for item in self._learned_qa:

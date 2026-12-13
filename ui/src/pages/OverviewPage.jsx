@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mic, AudioWaveform } from 'lucide-react';
+import { Mic, AudioWaveform, Sparkles, Network } from 'lucide-react';
 import AICore from '../components/AICore.jsx';
 import PersonalityBar from '../components/PersonalityBar.jsx';
 
@@ -19,8 +19,12 @@ export default function OverviewPage({
   voiceState,
   voiceLevel = 0,
   voiceLevelRef = null,
+  sleeping = false,
+  predictions = [],
+  onExecutePrediction,
   onMicClick,
   onOpenVoiceMode,
+  onOpenNeuralSchema,
 }) {
   const displayName = operatorName || 'Shannu';
   const statusSubtitle =
@@ -72,11 +76,44 @@ export default function OverviewPage({
           size={400}
           personalityId={personality?.id || 'sovereign'}
           transitionKey={transitionKey}
+          paused={sleeping}
           onClick={onMicClick}
         />
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        {Array.isArray(predictions) && predictions.length > 0 && onExecutePrediction && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexWrap: 'wrap',
+              gap: 6,
+              maxWidth: 680,
+            }}
+          >
+            <span className="mono" style={{ fontSize: 10, color: '#988F82', letterSpacing: '0.1em' }}>
+              NEXT:
+            </span>
+            {predictions.slice(0, 3).map((pred) => (
+              <button
+                key={pred.prediction_id}
+                type="button"
+                className="pill-badge gold"
+                style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10.5 }}
+                title={`${pred.reason} (Click to run)`}
+                onClick={() => onExecutePrediction(pred.prediction_id)}
+              >
+                <Sparkles size={11} />
+                <span>{pred.title}</span>
+                <span className="mono" style={{ opacity: 0.85 }}>
+                  {Math.round((pred.confidence || 0) * 100)}%
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         <div style={{ fontSize: 12.5, color: voiceState === 'listening' ? '#C82832' : '#988F82' }}>
           {statusSubtitle}
         </div>
@@ -89,6 +126,12 @@ export default function OverviewPage({
             <AudioWaveform size={14} color="#FFCA64" />
             <span>Voice Sanctuary</span>
           </button>
+          {onOpenNeuralSchema && (
+            <button className="btn" onClick={onOpenNeuralSchema}>
+              <Network size={14} color="#FFCA64" />
+              <span>Neural Schema</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

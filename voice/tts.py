@@ -3,12 +3,15 @@
 import asyncio
 from collections.abc import Callable
 import ctypes
+from difflib import SequenceMatcher
 import logging
 import os
 from pathlib import Path
 import re
 import subprocess
 import threading
+import time
+from typing import Any
 import uuid
 
 import edge_tts
@@ -20,11 +23,18 @@ _log = logging.getLogger("ultron.voice.tts")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 _CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
+_TTS_ACTION_TAG_RE = re.compile(
+    r"[\[【]\s*ULTRON_ACTION\s*[\]】][\s\S]*?(?:[\[【]\s*/\s*ULTRON_ACTION\s*[\]】]|$)",
+    re.IGNORECASE,
+)
+_TTS_STRAY_TAG_RE = re.compile(r"[\[【]\s*/?\s*ULTRON_ACTION\s*[\]】]", re.IGNORECASE)
 
 
 def clean_text_for_speech(text: str) -> str:
-    """Strip markdown syntax so ULTRON speaks naturally."""
-    cleaned = _CODE_BLOCK_RE.sub("Code block omitted.", text)
+    """Strip internal action markup and markdown syntax so ULTRON speaks naturally."""
+    cleaned = _TTS_ACTION_TAG_RE.sub(" ", text or "")
+    cleaned = _TTS_STRAY_TAG_RE.sub(" ", cleaned)
+    cleaned = _CODE_BLOCK_RE.sub("Code block omitted.", cleaned)
     cleaned = _MD_LINK_RE.sub(r"\1", cleaned)
     cleaned = _INLINE_CODE_RE.sub(r"\1", cleaned)
     cleaned = re.sub(r"[*_~#>|]+", " ", cleaned)
@@ -60,7 +70,8 @@ class VoiceSynthesizer:
         cache_dir: Path,
         voice: str = "en-US-ChristopherNeural",
         rate: str = "-4%",
-        pitch: str = "-6Hz",
+        pitch: str = "-7Hz",
+        volume: str = "+10%",
         enabled: bool = True,
         event_bus: EventBus | None = None,
     ) -> None:
@@ -69,21 +80,55 @@ class VoiceSynthesizer:
         self._voice = voice
         self._rate = rate
         self._pitch = pitch
+        self._volume = volume
         self.enabled = enabled
         self._event_bus = event_bus
 
         self._lock = threading.Lock()
+        self._play_lock = threading.RLock()
         self._stop_event = threading.Event()
         self._active_alias: str | None = None
+        self._sapi_proc: subprocess.Popen[Any] | None = None
         self._worker: threading.Thread | None = None
+        self._playback_seq = 0
         self._is_speaking = False
         self._phrase_cache: dict[str, Path] = {}
         self._last_spoken_text: str = ""
+        self._last_spoken_at: float = 0.0
+        self._last_finished_at: float = 0.0
         self._interrupted_text: str = ""
 
     @property
     def is_speaking(self) -> bool:
         return self._is_speaking
+
+    def in_echo_cooldown(self, cooldown_seconds: float = 0.9) -> bool:
+        """True while speaking or within speaker-bleed cooldown immediately after speech."""
+        if self._is_speaking:
+            return True
+        if self._last_finished_at <= 0.0:
+            return False
+        return (time.monotonic() - self._last_finished_at) < max(0.0, float(cooldown_seconds))
+
+    def is_echo_of_tts(self, transcript: str, window_seconds: float = 6.0) -> bool:
+        """Detect whether STT accidentally transcribed ULTRON's own recent TTS output."""
+        if not self._last_spoken_text or self._last_spoken_at <= 0.0:
+            return False
+        if not self._is_speaking and (time.monotonic() - self._last_finished_at) > window_seconds:
+            return False
+        heard = re.sub(r"[^\w\s]", "", transcript.lower()).strip()
+        spoken = re.sub(r"[^\w\s]", "", self._last_spoken_text.lower()).strip()
+        if len(heard) < 6 or not spoken:
+            return False
+        if heard in spoken:
+            return True
+        heard_words = set(heard.split())
+        spoken_words = set(spoken.split())
+        if len(heard_words) >= 3:
+            overlap = len(heard_words & spoken_words) / len(heard_words)
+            if overlap >= 0.85:
+                return True
+        return SequenceMatcher(None, heard, spoken).ratio() >= 0.78
 
     @property
     def voice_name(self) -> str:
@@ -137,6 +182,7 @@ class VoiceSynthesizer:
             voice=self._voice,
             rate=self._rate,
             pitch=self._pitch,
+            volume=self._volume,
         )
         await communicate.save(str(out_path))
 
@@ -150,6 +196,7 @@ class VoiceSynthesizer:
             self._active_alias = alias
         try:
             _mci_send(f'open "{mp3_path}" type mpegvideo alias {alias}')
+            _mci_send(f"setaudio {alias} volume to 1000")
             if on_playback_start is not None:
                 on_playback_start()
             _mci_send(f"play {alias} wait")
@@ -162,7 +209,7 @@ class VoiceSynthesizer:
     def _speak_sapi_fallback(self, text: str, on_playback_start: Callable[[], None] | None = None) -> None:
         if on_playback_start is not None:
             on_playback_start()
-        if os.name != "nt":
+        if os.name != "nt" or self._stop_event.is_set():
             return
         env = dict(os.environ)
         env["ULTRON_SAY_TEXT"] = text[:1500]
@@ -170,26 +217,60 @@ class VoiceSynthesizer:
             "Add-Type -AssemblyName System.Speech; "
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
             "$s.Rate = -1; "
-            "$s.Speak($env:ULTRON_SAY_TEXT)"
+            "$s.Volume = 100; "
+            "$esc = [System.Security.SecurityElement]::Escape($env:ULTRON_SAY_TEXT); "
+            "$ssml = \"<speak version='1.0' xml:lang='en-US'><prosody pitch='-25%' rate='-6%' volume='100'>$esc</prosody></speak>\"; "
+            "try { $s.SpeakSsml($ssml) } catch { $s.Speak($env:ULTRON_SAY_TEXT) }"
         )
-        subprocess.run(
+        proc = subprocess.Popen(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
             env=env,
-            check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        with self._lock:
+            self._sapi_proc = proc
+        try:
+            while proc.poll() is None:
+                if self._stop_event.is_set():
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=0.5)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                    break
+                time.sleep(0.05)
+        finally:
+            with self._lock:
+                if self._sapi_proc is proc:
+                    self._sapi_proc = None
 
     def stop(self) -> None:
-        """Stop any currently playing speech immediately and bookmark interrupted speech."""
-        if self._is_speaking and self._last_spoken_text:
-            self._interrupted_text = self._last_spoken_text
-        self._stop_event.set()
-        with self._lock:
-            alias = self._active_alias
-        if alias:
-            _mci_send(f"stop {alias}")
-            _mci_send(f"close {alias}")
-        self._is_speaking = False
+        """Stop any currently playing speech immediately and wait cleanly so voices never overlap."""
+        with self._play_lock:
+            self._playback_seq += 1
+            if self._is_speaking and self._last_spoken_text:
+                self._interrupted_text = self._last_spoken_text
+            self._stop_event.set()
+            with self._lock:
+                alias = self._active_alias
+                sapi_proc = self._sapi_proc
+            if alias:
+                _mci_send(f"stop {alias}")
+                _mci_send(f"close {alias}")
+            if sapi_proc is not None and sapi_proc.poll() is None:
+                try:
+                    sapi_proc.terminate()
+                except Exception:
+                    pass
+            worker = self._worker
+            if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+                worker.join(timeout=1.5)
+            if self._is_speaking:
+                self._last_finished_at = time.monotonic()
+            self._is_speaking = False
 
     def prepare_audio(self, text: str, cache_only: bool = False) -> tuple[Path | None, str]:
         """Pre-synthesize speech MP3 before displaying text so UI text and voice stay synced."""
@@ -226,7 +307,7 @@ class VoiceSynthesizer:
         on_playback_start: Callable[[], None] | None = None,
         on_finish: Callable[[], None] | None = None,
     ) -> None:
-        """Play pre-synthesized audio in a worker thread, firing on_playback_start right as audio begins."""
+        """Play pre-synthesized audio serially, interrupting any prior voice so audio never overlaps."""
         if not self.enabled or not text:
             if on_playback_start is not None:
                 on_playback_start()
@@ -234,30 +315,47 @@ class VoiceSynthesizer:
                 on_finish()
             return
 
-        self.stop()
-        self._last_spoken_text = text
-        self._interrupted_text = ""
-
-        def _runner() -> None:
+        with self._play_lock:
+            self.stop()
+            self._playback_seq += 1
+            seq = self._playback_seq
+            self._last_spoken_text = text
+            self._last_spoken_at = time.monotonic()
+            self._interrupted_text = ""
             self._stop_event.clear()
             self._is_speaking = True
-            self._emit_state("speaking")
-            try:
-                if mp3_path is not None and mp3_path.exists() and not self._stop_event.is_set():
-                    self._play_mp3_blocking(mp3_path, on_playback_start=on_playback_start)
-                elif not self._stop_event.is_set():
-                    self._speak_sapi_fallback(text, on_playback_start=on_playback_start)
-                elif on_playback_start is not None:
-                    on_playback_start()
-            finally:
-                self._is_speaking = False
-                self._emit_state("idle")
-                self._cleanup_old_cache()
-                if on_finish is not None:
-                    on_finish()
 
-        self._worker = threading.Thread(target=_runner, daemon=True, name="ultron-tts")
-        self._worker.start()
+            def _runner() -> None:
+                started_notified = False
+
+                def _notify_start() -> None:
+                    nonlocal started_notified
+                    if started_notified:
+                        return
+                    started_notified = True
+                    if on_playback_start is not None:
+                        on_playback_start()
+
+                self._emit_state("speaking")
+                try:
+                    if seq == self._playback_seq and mp3_path is not None and mp3_path.exists() and not self._stop_event.is_set():
+                        self._play_mp3_blocking(mp3_path, on_playback_start=_notify_start)
+                    elif seq == self._playback_seq and not self._stop_event.is_set():
+                        self._speak_sapi_fallback(text, on_playback_start=_notify_start)
+                    else:
+                        _notify_start()
+                finally:
+                    _notify_start()
+                    if seq == self._playback_seq:
+                        self._is_speaking = False
+                        self._last_finished_at = time.monotonic()
+                        self._emit_state("idle")
+                        self._cleanup_old_cache()
+                        if on_finish is not None:
+                            on_finish()
+
+            self._worker = threading.Thread(target=_runner, daemon=True, name="ultron-tts")
+            self._worker.start()
 
     def speak_blocking(self, text: str) -> None:
         if not self.enabled:
@@ -266,18 +364,26 @@ class VoiceSynthesizer:
         if not spoken:
             return
 
-        self._stop_event.clear()
-        self._is_speaking = True
-        self._emit_state("speaking")
-        try:
-            if mp3_path is not None and mp3_path.exists():
-                self._play_mp3_blocking(mp3_path)
-            elif not self._stop_event.is_set():
-                self._speak_sapi_fallback(spoken)
-        finally:
-            self._is_speaking = False
-            self._emit_state("idle")
-            self._cleanup_old_cache()
+        with self._play_lock:
+            self.stop()
+            self._playback_seq += 1
+            seq = self._playback_seq
+            self._stop_event.clear()
+            self._last_spoken_text = spoken
+            self._last_spoken_at = time.monotonic()
+            self._is_speaking = True
+            self._emit_state("speaking")
+            try:
+                if mp3_path is not None and mp3_path.exists():
+                    self._play_mp3_blocking(mp3_path)
+                elif not self._stop_event.is_set():
+                    self._speak_sapi_fallback(spoken)
+            finally:
+                if seq == self._playback_seq:
+                    self._is_speaking = False
+                    self._last_finished_at = time.monotonic()
+                    self._emit_state("idle")
+                    self._cleanup_old_cache()
 
     def speak_async(
         self,
@@ -287,18 +393,16 @@ class VoiceSynthesizer:
     ) -> None:
         if not self.enabled:
             return
-        self.stop()
-        self._last_spoken_text = text
-        self._interrupted_text = ""
-
-        def _runner() -> None:
+        mp3_path, spoken = self.prepare_audio(text)
+        if not spoken:
             if on_start is not None:
                 on_start()
-            try:
-                self.speak_blocking(text)
-            finally:
-                if on_finish is not None:
-                    on_finish()
-
-        self._worker = threading.Thread(target=_runner, daemon=True, name="ultron-tts")
-        self._worker.start()
+            if on_finish is not None:
+                on_finish()
+            return
+        self.speak_prepared_async(
+            mp3_path,
+            spoken,
+            on_playback_start=on_start,
+            on_finish=on_finish,
+        )

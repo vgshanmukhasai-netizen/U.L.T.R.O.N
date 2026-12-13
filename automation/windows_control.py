@@ -467,18 +467,112 @@ class WindowsController:
 
         return self._authorize_and_record(req, _run_dynamic)
 
-    def open_url(self, url: str) -> ActionResult:
+    @staticmethod
+    def _resolve_browser_executable(browser: str) -> tuple[str, str] | None:
+        """Resolve a friendly browser name ('chrome', 'edge', 'firefox', 'brave') to (label, exe_path)."""
+        key = (browser or "").strip().lower()
+        if not key:
+            return None
+        candidates: dict[str, tuple[str, list[str]]] = {
+            "chrome": (
+                "Google Chrome",
+                [
+                    "chrome",
+                    "chrome.exe",
+                    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                    r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
+                ],
+            ),
+            "google chrome": (
+                "Google Chrome",
+                [
+                    "chrome",
+                    "chrome.exe",
+                    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                    r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
+                ],
+            ),
+            "edge": (
+                "Microsoft Edge",
+                [
+                    "msedge",
+                    "msedge.exe",
+                    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                ],
+            ),
+            "microsoft edge": (
+                "Microsoft Edge",
+                [
+                    "msedge",
+                    "msedge.exe",
+                    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                ],
+            ),
+            "firefox": (
+                "Mozilla Firefox",
+                [
+                    "firefox",
+                    "firefox.exe",
+                    r"C:\Program Files\Mozilla Firefox\firefox.exe",
+                    r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
+                ],
+            ),
+            "brave": (
+                "Brave Browser",
+                [
+                    "brave",
+                    "brave.exe",
+                    r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+                    r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe",
+                ],
+            ),
+        }
+        entry = candidates.get(key)
+        if entry is None:
+            return None
+        label, paths = entry
+        for candidate in paths:
+            found = shutil.which(candidate)
+            if found:
+                return label, found
+            expanded = os.path.expandvars(candidate)
+            if os.path.isabs(expanded) and Path(expanded).exists():
+                return label, expanded
+        return None
+
+    def open_url(self, url: str, browser: str = "") -> ActionResult:
         target = url.strip()
         if not target.startswith(("http://", "https://")):
             target = f"https://{target}"
+        resolved_browser = self._resolve_browser_executable(browser) if browser.strip() else None
+        desc = (
+            f"Open URL in {resolved_browser[0]}: {target}"
+            if resolved_browser is not None
+            else f"Open URL in default browser: {target}"
+        )
         req = ActionRequest(
             action_name="open_url",
-            description=f"Open URL in default browser: {target}",
+            description=desc,
             risk_level=RiskLevel.LOW,
             target=target,
         )
 
         def _run() -> ActionResult:
+            if resolved_browser is not None:
+                label, exe = resolved_browser
+                subprocess.Popen([exe, target])
+                return ActionResult(
+                    handled=True,
+                    success=True,
+                    action_name="open_url",
+                    message=f"Opened {target} in {label}.",
+                    risk_level=RiskLevel.LOW,
+                    data={"url": target, "browser": label},
+                )
             webbrowser.open(target)
             return ActionResult(
                 handled=True,
@@ -491,19 +585,36 @@ class WindowsController:
 
         return self._authorize_and_record(req, _run)
 
-    def web_search(self, query: str) -> ActionResult:
+    def web_search(self, query: str, browser: str = "") -> ActionResult:
         clean_query = query.strip()
         from urllib.parse import quote_plus
 
         url = f"https://www.google.com/search?q={quote_plus(clean_query)}"
+        resolved_browser = self._resolve_browser_executable(browser) if browser.strip() else None
+        desc = (
+            f"Search web in {resolved_browser[0]} for: {clean_query}"
+            if resolved_browser is not None
+            else f"Search web for: {clean_query}"
+        )
         req = ActionRequest(
             action_name="web_search",
-            description=f"Search web for: {clean_query}",
+            description=desc,
             risk_level=RiskLevel.LOW,
             target=clean_query,
         )
 
         def _run() -> ActionResult:
+            if resolved_browser is not None:
+                label, exe = resolved_browser
+                subprocess.Popen([exe, url])
+                return ActionResult(
+                    handled=True,
+                    success=True,
+                    action_name="web_search",
+                    message=f"Searching Google in {label} for '{clean_query}'.",
+                    risk_level=RiskLevel.LOW,
+                    data={"query": clean_query, "url": url, "browser": label},
+                )
             webbrowser.open(url)
             return ActionResult(
                 handled=True,
@@ -512,6 +623,130 @@ class WindowsController:
                 message=f"Searching Google for '{clean_query}'.",
                 risk_level=RiskLevel.LOW,
                 data={"query": clean_query, "url": url},
+            )
+
+        return self._authorize_and_record(req, _run)
+
+    def wait_seconds(self, seconds: float = 1.5) -> ActionResult:
+        clamped = max(0.1, min(10.0, float(seconds)))
+        req = ActionRequest(
+            action_name="wait",
+            description=f"Pause {clamped:.1f}s for UI/page load",
+            risk_level=RiskLevel.LOW,
+            target=f"{clamped:.1f}s",
+        )
+
+        def _run() -> ActionResult:
+            time.sleep(clamped)
+            return ActionResult(
+                handled=True,
+                success=True,
+                action_name="wait",
+                message=f"Waited {clamped:.1f}s.",
+                risk_level=RiskLevel.LOW,
+                data={"seconds": clamped},
+            )
+
+        return self._authorize_and_record(req, _run)
+
+    @staticmethod
+    def resolve_yt_music_target(query: str) -> tuple[str, str]:
+        """Resolve a natural YouTube Music request to a playable https://music.youtube.com URL."""
+        from urllib.parse import quote_plus
+
+        cleaned = re.sub(r"\s+", " ", (query or "").strip()).strip("\"' ")
+        lower = cleaned.lower()
+
+        if not lower or lower in {"yt music", "youtube music", "my yt music", "my youtube music", "home", "music"}:
+            return "https://music.youtube.com/", "YouTube Music"
+        if any(kw in lower for kw in ("liked songs", "liked music", "my likes", "favorites", "favourites")):
+            return "https://music.youtube.com/playlist?list=LM", "your Liked Songs on YouTube Music"
+        if lower in {"library", "my library", "playlists", "my playlists"}:
+            return "https://music.youtube.com/library", "your YouTube Music library"
+        if lower in {"history", "recent", "recently played"}:
+            return "https://music.youtube.com/history", "your YouTube Music history"
+
+        search_url = f"https://music.youtube.com/search?q={quote_plus(cleaned)}"
+        try:
+            resp = httpx.get(
+                "https://www.youtube.com/results",
+                params={"search_query": f"{cleaned} song"},
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                    ),
+                    "Accept-Language": "en-US,en;q=0.9",
+                },
+                timeout=4.5,
+                follow_redirects=True,
+            )
+            if resp.status_code == 200 and resp.text:
+                match = re.search(r'"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"', resp.text)
+                if match:
+                    vid = match.group(1)
+                    return f"https://music.youtube.com/watch?v={vid}&autoplay=1", cleaned
+        except Exception as exc:
+            _log.info("YouTube Music track lookup fell back to search (%s)", exc)
+
+        return search_url, cleaned
+
+    def play_yt_music(self, query: str = "") -> ActionResult:
+        """Open or play any song/playlist directly on Shannu's signed-in YouTube Music account."""
+        cleaned = (query or "").strip()
+        req = ActionRequest(
+            action_name="play_yt_music",
+            description=f"Play on YouTube Music: {cleaned or 'Home'}",
+            risk_level=RiskLevel.LOW,
+            target=cleaned or "https://music.youtube.com/",
+        )
+
+        def _run() -> ActionResult:
+            store = self._memory_manager.store if self._memory_manager is not None else None
+            cached = store.get_yt_track(cleaned) if (store is not None and cleaned) else None
+            if cached and cached.get("url"):
+                target_url = cached["url"]
+                label = cached.get("label") or cleaned
+            else:
+                target_url, label = self.resolve_yt_music_target(cleaned)
+                if store is not None and cleaned and "/watch?v=" in target_url:
+                    vid_m = re.search(r"v=([A-Za-z0-9_-]{11})", target_url)
+                    if vid_m:
+                        store.save_yt_track(cleaned, vid_m.group(1), target_url, label)
+            if target_url == "https://music.youtube.com/":
+                existing = self._find_window("YouTube Music")
+                if existing is not None:
+                    try:
+                        if getattr(existing, "isMinimized", False):
+                            existing.restore()
+                        existing.activate()
+                        return ActionResult(
+                            handled=True,
+                            success=True,
+                            action_name="play_yt_music",
+                            message="Brought your YouTube Music window to focus.",
+                            risk_level=RiskLevel.LOW,
+                            data={"url": target_url, "query": cleaned},
+                        )
+                    except Exception:
+                        pass
+
+            webbrowser.open(target_url)
+            if "/watch?v=" in target_url:
+                msg = f"Playing '{label}' on your YouTube Music, Shannu."
+            elif target_url.endswith("list=LM") or target_url.endswith("/library") or target_url.endswith("/history"):
+                msg = f"Opening {label}."
+            elif target_url == "https://music.youtube.com/":
+                msg = "Opened your YouTube Music account."
+            else:
+                msg = f"Opened YouTube Music search for '{label}'."
+            return ActionResult(
+                handled=True,
+                success=True,
+                action_name="play_yt_music",
+                message=msg,
+                risk_level=RiskLevel.LOW,
+                data={"url": target_url, "query": cleaned},
             )
 
         return self._authorize_and_record(req, _run)
@@ -1544,6 +1779,103 @@ class WindowsController:
                 action_name="mouse_scroll",
                 message=f"Scrolled {direction}.",
                 risk_level=RiskLevel.LOW,
+            )
+
+        return self._authorize_and_record(req, _run)
+
+    def press_key(self, key: str, presses: int = 1) -> ActionResult:
+        clean_key = (key or "").strip().lower()
+        count = max(1, min(10, int(presses)))
+        if not clean_key:
+            return ActionResult(
+                handled=True,
+                success=False,
+                action_name="press_key",
+                message="No key specified.",
+                risk_level=RiskLevel.MEDIUM,
+            )
+        req = ActionRequest(
+            action_name="press_key",
+            description=f"Press key '{clean_key}' ({count}x)",
+            risk_level=RiskLevel.MEDIUM,
+            target=clean_key,
+        )
+
+        def _run() -> ActionResult:
+            pyautogui.press(clean_key, presses=count)
+            return ActionResult(
+                handled=True,
+                success=True,
+                action_name="press_key",
+                message=f"Pressed '{clean_key}' ({count}x).",
+                risk_level=RiskLevel.MEDIUM,
+                data={"key": clean_key, "presses": count},
+            )
+
+        return self._authorize_and_record(req, _run)
+
+    def mouse_drag(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        duration: float = 0.35,
+        button: str = "left",
+    ) -> ActionResult:
+        btn = button.lower() if button.lower() in {"left", "right", "middle"} else "left"
+        clamped_dur = max(0.05, min(3.0, float(duration)))
+        req = ActionRequest(
+            action_name="mouse_drag",
+            description=f"Drag {btn} mouse from ({x1},{y1}) to ({x2},{y2})",
+            risk_level=RiskLevel.MEDIUM,
+            target=f"{x1},{y1}->{x2},{y2}",
+        )
+
+        def _run() -> ActionResult:
+            pyautogui.moveTo(int(x1), int(y1), duration=0.1)
+            pyautogui.dragTo(int(x2), int(y2), duration=clamped_dur, button=btn)
+            return ActionResult(
+                handled=True,
+                success=True,
+                action_name="mouse_drag",
+                message=f"Dragged {btn} mouse from ({x1},{y1}) to ({x2},{y2}).",
+                risk_level=RiskLevel.MEDIUM,
+                data={"from": [int(x1), int(y1)], "to": [int(x2), int(y2)]},
+            )
+
+        return self._authorize_and_record(req, _run)
+
+    def click_at_percent(
+        self,
+        x_pct: float,
+        y_pct: float,
+        button: str = "left",
+        clicks: int = 1,
+    ) -> ActionResult:
+        xp = max(0.0, min(100.0, float(x_pct)))
+        yp = max(0.0, min(100.0, float(y_pct)))
+        btn = button.lower() if button.lower() in {"left", "right", "middle"} else "left"
+        count = max(1, min(3, int(clicks)))
+        req = ActionRequest(
+            action_name="click_at_percent",
+            description=f"Click {btn} ({count}x) at screen ({xp:.1f}%, {yp:.1f}%)",
+            risk_level=RiskLevel.MEDIUM,
+            target=f"{xp:.1f}%,{yp:.1f}%",
+        )
+
+        def _run() -> ActionResult:
+            sw, sh = pyautogui.size()
+            px = int(round((xp / 100.0) * max(1, int(sw))))
+            py = int(round((yp / 100.0) * max(1, int(sh))))
+            pyautogui.click(x=px, y=py, button=btn, clicks=count)
+            return ActionResult(
+                handled=True,
+                success=True,
+                action_name="click_at_percent",
+                message=f"Clicked {btn} at ({xp:.1f}%, {yp:.1f}%) -> ({px}, {py}).",
+                risk_level=RiskLevel.MEDIUM,
+                data={"x_pct": xp, "y_pct": yp, "x": px, "y": py, "button": btn, "clicks": count},
             )
 
         return self._authorize_and_record(req, _run)
