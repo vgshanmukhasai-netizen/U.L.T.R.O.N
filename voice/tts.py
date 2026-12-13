@@ -300,6 +300,38 @@ class VoiceSynthesizer:
             _log.warning("Edge TTS pre-synthesis failed (%s); will use SAPI fallback", exc)
         return None, spoken
 
+    def synthesize_mp3_bytes(self, text: str) -> bytes | None:
+        """Synthesize raw Edge TTS MP3 bytes (ignoring laptop mute state) for remote iPhone playback."""
+        spoken = clean_text_for_speech(text)
+        if not spoken:
+            return None
+        if len(spoken) > 900:
+            spoken = spoken[:900].rsplit(" ", 1)[0] + "."
+
+        cache_key = f"{self._voice}|{self._rate}|{self._pitch}|{spoken}"
+        cached = self._phrase_cache.get(cache_key)
+        if cached is not None and cached.exists():
+            try:
+                return cached.read_bytes()
+            except OSError:
+                pass
+
+        mp3_path = self._cache_dir / f"{uuid.uuid4().hex}.mp3"
+        try:
+            asyncio.run(self._synthesize_edge_tts(spoken, mp3_path))
+            if mp3_path.exists():
+                data = mp3_path.read_bytes()
+                if len(spoken) <= 120:
+                    if len(self._phrase_cache) >= 24:
+                        self._phrase_cache.pop(next(iter(self._phrase_cache)))
+                    self._phrase_cache[cache_key] = mp3_path
+                else:
+                    mp3_path.unlink(missing_ok=True)
+                return data
+        except Exception as exc:
+            _log.warning("Remote Edge TTS synthesis failed (%s)", exc)
+        return None
+
     def speak_prepared_async(
         self,
         mp3_path: Path | None,

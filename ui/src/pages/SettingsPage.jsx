@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Settings, Save, ShieldCheck, Zap, Mail, Calendar, Sparkles, ExternalLink, LogIn, LogOut, AlertTriangle, Smartphone, Copy, RefreshCw, Eye, EyeOff } from 'lucide-react';
+import { Settings, Save, ShieldCheck, Zap, Mail, Calendar, Sparkles, ExternalLink, LogIn, LogOut, AlertTriangle, Smartphone, Copy, RefreshCw, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { apiGet, apiPost } from '../api/client.js';
 
 export default function SettingsPage({ telemetry, onSaveSettings, onGoogleUpdated }) {
@@ -7,6 +7,7 @@ export default function SettingsPage({ telemetry, onSaveSettings, onGoogleUpdate
   const voice = telemetry?.voice || {};
   const security = telemetry?.security || {};
   const google = telemetry?.google || {};
+  const warmupState = telemetry?.warmup_state || 'dataset_only';
 
   const [provider, setProvider] = useState(brain.active_preference || 'gemini');
   const [sttLanguage, setSttLanguage] = useState(voice.stt_language || 'en-IN');
@@ -32,6 +33,36 @@ export default function SettingsPage({ telemetry, onSaveSettings, onGoogleUpdate
   });
   const [showMobileToken, setShowMobileToken] = useState(false);
   const [mobileNotice, setMobileNotice] = useState('');
+
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [geminiModel, setGeminiModel] = useState(brain.gemini_model || 'gemini-2.5-flash');
+  const [geminiBusy, setGeminiBusy] = useState(false);
+  const [geminiNotice, setGeminiNotice] = useState('');
+
+  const handleSaveGeminiKey = async (e) => {
+    e.preventDefault();
+    setGeminiBusy(true);
+    setGeminiNotice('Verifying Gemini API key & shifting from Instant Dataset...');
+    try {
+      const res = await apiPost('/api/brain/gemini', {
+        api_key: geminiApiKey.trim(),
+        model: geminiModel,
+        save_to_env: true,
+        verify: true,
+      });
+      if (res?.connected) {
+        setGeminiApiKey('');
+        if (res.model) setGeminiModel(res.model);
+        setGeminiNotice(`Gemini Live! Shifted from Instant Dataset -> ${res.model}.`);
+      } else {
+        setGeminiNotice(res?.error || 'Could not verify Gemini key — staying on Instant Dataset.');
+      }
+    } catch (err) {
+      setGeminiNotice(err.message);
+    } finally {
+      setGeminiBusy(false);
+    }
+  };
 
   useEffect(() => {
     apiGet('/api/mobile/pairing?include_token=true')
@@ -308,6 +339,51 @@ export default function SettingsPage({ telemetry, onSaveSettings, onGoogleUpdate
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button type="submit" className="btn btn-primary">
             <Save size={14} /> Apply Configuration
+          </button>
+        </div>
+      </form>
+
+      <form onSubmit={handleSaveGeminiKey} className="glass-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14, color: '#F2ECE1' }}>
+            <KeyRound size={16} color="#FFCA64" />
+            <span>Gemini Cloud API Key (Dataset → Live API Shift)</span>
+          </div>
+          <span className={`pill-badge mono ${brain.gemini_configured && warmupState === 'gemini_ready' ? 'gold' : ''}`}>
+            {brain.gemini_configured && warmupState === 'gemini_ready'
+              ? `GEMINI LIVE · ${brain.gemini_model || 'gemini-2.5-flash'}`
+              : 'INSTANT DATASET (WAITING FOR API)'}
+          </span>
+        </div>
+
+        <div style={{ fontSize: 11.5, color: '#9F9588', lineHeight: 1.45 }}>
+          ULTRON starts instantly using its local dataset and automatically shifts to Gemini AI the moment a valid API key connects.
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+          <input
+            type="password"
+            className="ultron-input"
+            placeholder={brain.gemini_configured ? 'Key saved (paste new key to replace)' : 'Paste AIza... Gemini API key'}
+            value={geminiApiKey}
+            onChange={(e) => setGeminiApiKey(e.target.value)}
+          />
+          <select className="ultron-input" value={geminiModel} onChange={(e) => setGeminiModel(e.target.value)}>
+            <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended)</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+            <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+          </select>
+        </div>
+
+        {geminiNotice && (
+          <div className="pill-badge gold" style={{ alignSelf: 'flex-start', whiteSpace: 'normal', lineHeight: 1.4 }}>
+            {geminiNotice}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button type="submit" className="btn btn-primary" disabled={geminiBusy}>
+            <Sparkles size={14} /> {geminiBusy ? 'Verifying Key...' : 'Connect & Shift to Gemini API'}
           </button>
         </div>
       </form>

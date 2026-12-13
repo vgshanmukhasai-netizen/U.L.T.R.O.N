@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import logging
 import threading
 import time
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from google import genai
 from google.genai import types
@@ -69,6 +69,26 @@ class LLMProvider(Protocol):
         ...
 
 
+def _sanitize_gemini_turns(messages: list[ChatMessage]) -> list[types.Content]:
+    """Ensure Gemini contents start with a user turn and strictly alternate user/model."""
+    merged: list[tuple[str, str]] = []
+    for msg in messages:
+        text = (msg.content or "").strip()
+        if not text:
+            continue
+        role = "model" if msg.role == "assistant" else "user"
+        if not merged and role == "model":
+            continue
+        if merged and merged[-1][0] == role:
+            merged[-1] = (role, f"{merged[-1][1]}\n\n{text}")
+        else:
+            merged.append((role, text))
+    return [
+        types.Content(role=role, parts=[types.Part.from_text(text=text)])
+        for role, text in merged
+    ]
+
+
 class GeminiProvider:
     """Google Gemini API provider using the official `google-genai` SDK."""
 
@@ -76,6 +96,14 @@ class GeminiProvider:
         self._api_key = api_key.strip()
         self.model_name = model_name
         self._client: genai.Client | None = None
+
+    def set_api_key(self, api_key: str, model_name: str | None = None) -> None:
+        """Update Gemini API key and/or model at runtime without restarting."""
+        cleaned = (api_key or "").strip().strip('"').strip("'")
+        self._api_key = cleaned
+        self._client = None
+        if model_name and model_name.strip():
+            self.model_name = model_name.strip()
 
     def is_configured(self) -> bool:
         return bool(self._api_key)
@@ -90,15 +118,44 @@ class GeminiProvider:
             self._client = genai.Client(api_key=self._api_key)
         return self._client
 
+    def verify_and_select_model(
+        self,
+        fallback_models: tuple[str, ...] = (
+            "gemini-2.5-flash",
+            "gemini-2.0-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-1.5-flash",
+        ),
+    ) -> tuple[bool, str, str]:
+        """Verify the configured key against Gemini and pick the first accessible model."""
+        if not self.is_configured():
+            return False, self.model_name, "GEMINI_API_KEY is empty."
+
+        candidates = [self.model_name] + [m for m in fallback_models if m != self.model_name]
+        last_error = ""
+        try:
+            client = self._get_client()
+        except Exception as exc:
+            return False, self.model_name, str(exc)
+
+        for candidate in candidates:
+            try:
+                client.models.get(model=candidate)
+                self.model_name = candidate
+                return True, candidate, ""
+            except Exception as exc:
+                msg = str(exc).strip()
+                if self._api_key:
+                    msg = msg.replace(self._api_key, "***")
+                last_error = f"{candidate}: {msg}"
+
+        return False, self.model_name, last_error or "Gemini verification failed."
+
     def generate(self, messages: list[ChatMessage], system_prompt: str) -> str:
         client = self._get_client()
-        contents = [
-            types.Content(
-                role="model" if msg.role == "assistant" else "user",
-                parts=[types.Part.from_text(text=msg.content)],
-            )
-            for msg in messages
-        ]
+        contents = _sanitize_gemini_turns(messages)
+        if not contents:
+            contents = [types.Content(role="user", parts=[types.Part.from_text(text="Hello")])]
         response = client.models.generate_content(
             model=self.model_name,
             contents=contents,
@@ -378,6 +435,70 @@ class UltronBrain:
     def set_tutor_engine(self, tutor_engine: "TutorEngine | None") -> None:
         """Attach or replace the persistent TutorEngine curriculum."""
         self._tutor_engine = tutor_engine
+
+    def configure_gemini(
+        self,
+        api_key: str,
+        model_name: str | None = None,
+        verify: bool = True,
+    ) -> dict[str, Any]:
+        """Configure Gemini API key at runtime and shift warmup_state when verified."""
+        cleaned_key = (api_key or "").strip().strip('"').strip("'")
+        self._settings.gemini_api_key = cleaned_key
+        if model_name and model_name.strip():
+            self._settings.gemini_model = model_name.strip()
+
+        if hasattr(self._gemini, "set_api_key"):
+            self._gemini.set_api_key(cleaned_key, model_name=model_name)
+
+        if not cleaned_key:
+            ollama_ok = False
+            try:
+                ollama_ok = self._ollama.is_available()
+            except Exception:
+                ollama_ok = False
+            self._warmup_state = "ollama_ready" if ollama_ok else "dataset_only"
+            return {
+                "ok": True,
+                "connected": False,
+                "model": self._gemini.model_name,
+                "warmup_state": self._warmup_state,
+                "error": "Gemini API key cleared — using Instant Dataset mode.",
+            }
+
+        if verify and hasattr(self._gemini, "verify_and_select_model"):
+            ok, chosen_model, err = self._gemini.verify_and_select_model()
+        else:
+            ok, chosen_model, err = True, self._gemini.model_name, ""
+
+        if ok:
+            self._settings.gemini_model = chosen_model
+            self._warmup_state = "gemini_ready"
+            self._emit(
+                EventType.PROVIDER_SWITCH,
+                {"from": "dataset_only", "to": "gemini", "model": chosen_model, "reason": "api_key_verified"},
+            )
+            return {
+                "ok": True,
+                "connected": True,
+                "model": chosen_model,
+                "warmup_state": self._warmup_state,
+                "error": None,
+            }
+
+        ollama_ok = False
+        try:
+            ollama_ok = self._ollama.is_available()
+        except Exception:
+            ollama_ok = False
+        self._warmup_state = "ollama_ready" if ollama_ok else "dataset_only"
+        return {
+            "ok": False,
+            "connected": False,
+            "model": chosen_model,
+            "warmup_state": self._warmup_state,
+            "error": err or "Could not verify Gemini API key.",
+        }
 
     def _build_system_prompt(self, include_telemetry: bool, include_tools: bool = False) -> str:
         personality = self.active_personality

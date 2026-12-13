@@ -33,6 +33,7 @@
 	<string>1</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
+		<string>whatsapp</string>
 		<string>youtubemusic</string>
 		<string>music</string>
 		<string>tel</string>
@@ -55,6 +56,10 @@
 	<string>ULTRON listens for voice commands whenever you touch the HUD or summon him.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>ULTRON converts your speech into live commands and questions on your iPhone 15.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>ULTRON uses the rear camera only when Live Camera AR See-Through backdrop mode is enabled.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

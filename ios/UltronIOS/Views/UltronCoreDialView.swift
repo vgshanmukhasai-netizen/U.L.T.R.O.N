@@ -13,6 +13,9 @@ struct UltronCoreDialView: View {
     let phase: AssistantPhase
     let audioLevel: Double
     let dimmed: Bool
+    let ecoActive: Bool
+    let batteryPercent: Int
+    let isCharging: Bool
     let pcOnline: Bool
     let alwaysOn: Bool
     let unreadEmails: Int
@@ -37,16 +40,16 @@ struct UltronCoreDialView: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+        TimelineView(.periodic(from: .now, by: ecoActive ? 60.0 : 1.0)) { timeline in
             let now = timeline.date
             ZStack {
-                // Soft core ambient glow
+                // Soft core ambient glow (reduced opacity in eco screensaver for OLED battery savings)
                 Circle()
                     .fill(
                         RadialGradient(
                             gradient: Gradient(colors: [
-                                (phase == .listening ? UltronTheme.crimson : UltronTheme.gold).opacity(dimmed ? 0.14 : 0.30),
-                                UltronTheme.crimson.opacity(dimmed ? 0.05 : 0.12),
+                                (phase == .listening ? UltronTheme.crimson : UltronTheme.gold).opacity(ecoActive ? 0.10 : 0.30),
+                                UltronTheme.crimson.opacity(ecoActive ? 0.04 : 0.12),
                                 Color.clear,
                             ]),
                             center: .center,
@@ -60,11 +63,11 @@ struct UltronCoreDialView: View {
                 Circle()
                     .trim(from: 0.06, to: 0.94)
                     .stroke(
-                        UltronTheme.gold.opacity(dimmed ? 0.25 : 0.55),
+                        UltronTheme.gold.opacity(ecoActive ? 0.24 : 0.55),
                         style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [8, 10])
                     )
                     .frame(width: 318, height: 318)
-                    .rotationEffect(.degrees(spinOuter))
+                    .rotationEffect(.degrees(ecoActive ? 0 : spinOuter))
 
                 // Top crimson cardinal halo arc (from reference HUD)
                 Circle()
@@ -78,15 +81,15 @@ struct UltronCoreDialView: View {
                         style: StrokeStyle(lineWidth: 4.5, lineCap: .round)
                     )
                     .frame(width: 326, height: 326)
-                    .shadow(color: UltronTheme.crimsonBright.opacity(0.65), radius: 8)
+                    .shadow(color: UltronTheme.crimsonBright.opacity(ecoActive ? 0.25 : 0.65), radius: 8)
 
                 // Translucent outer orbital band holding the 6 radial quick buttons
                 Circle()
                     .stroke(
                         LinearGradient(
                             colors: [
-                                UltronTheme.gold.opacity(dimmed ? 0.14 : 0.34),
-                                UltronTheme.crimson.opacity(dimmed ? 0.10 : 0.26),
+                                UltronTheme.gold.opacity(ecoActive ? 0.12 : 0.34),
+                                UltronTheme.crimson.opacity(ecoActive ? 0.08 : 0.26),
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -97,11 +100,11 @@ struct UltronCoreDialView: View {
 
                 // Outer & Inner ring crisp borders
                 Circle()
-                    .stroke(UltronTheme.goldBright.opacity(dimmed ? 0.26 : 0.65), lineWidth: 1.5)
+                    .stroke(UltronTheme.goldBright.opacity(ecoActive ? 0.24 : 0.65), lineWidth: 1.5)
                     .frame(width: 294, height: 294)
 
                 Circle()
-                    .stroke(UltronTheme.gold.opacity(dimmed ? 0.24 : 0.60), lineWidth: 1.5)
+                    .stroke(UltronTheme.gold.opacity(ecoActive ? 0.22 : 0.60), lineWidth: 1.5)
                     .frame(width: 202, height: 202)
 
                 // 60-tick precision dial ring
@@ -112,8 +115,8 @@ struct UltronCoreDialView: View {
                         .offset(y: -93)
                         .rotationEffect(.degrees(Double(tick) * 6))
                 }
-                .opacity(dimmed ? 0.45 : 0.95)
-                .rotationEffect(.degrees(spinInner))
+                .opacity(ecoActive ? 0.40 : 0.95)
+                .rotationEffect(.degrees(ecoActive ? 0 : spinInner))
 
                 // Diagonal crimson pointer beam toward voice mic (matching 4 o'clock pointer)
                 Rectangle()
@@ -127,7 +130,7 @@ struct UltronCoreDialView: View {
                     .frame(width: 72, height: 2.2)
                     .offset(x: 68)
                     .rotationEffect(.degrees(35))
-                    .opacity(dimmed ? 0.4 : 0.95)
+                    .opacity(ecoActive ? 0.35 : 0.95)
 
                 // Top crimson diamond indicator
                 Image(systemName: "arrowtriangle.up.fill")
@@ -164,7 +167,7 @@ struct UltronCoreDialView: View {
                     .accessibilityLabel(slot.label)
                     .offset(x: cos(rad) * r, y: sin(rad) * r)
                 }
-                .opacity(dimmed ? 0.45 : 1.0)
+                .opacity(ecoActive ? 0.42 : 1.0)
 
                 // Center OLED interactive core (clock + U.L.T.R.O.N status + touch to assist)
                 Button {
@@ -173,7 +176,7 @@ struct UltronCoreDialView: View {
                 } label: {
                     ZStack {
                         Circle()
-                            .fill(Color.black.opacity(0.92))
+                            .fill(Color.black.opacity(ecoActive ? 0.96 : 0.62))
                             .frame(width: 170, height: 170)
                             .overlay(
                                 Circle().stroke(
@@ -183,9 +186,12 @@ struct UltronCoreDialView: View {
                             )
 
                         VStack(spacing: 4) {
-                            Text("U . L . T . R . O . N")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .tracking(1.6)
+                            Text("U.L.T.R.O.N")
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .tracking(2.2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .padding(.horizontal, 18)
                                 .foregroundColor(UltronTheme.goldBright)
 
                             Text(dateString(from: now))
@@ -197,16 +203,20 @@ struct UltronCoreDialView: View {
                                 .font(.system(size: 32, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundColor(UltronTheme.textPrimary)
-                                .shadow(color: UltronTheme.gold.opacity(0.35), radius: 6)
+                                .shadow(color: UltronTheme.gold.opacity(ecoActive ? 0.15 : 0.35), radius: 6)
 
                             Text(statusCaption)
                                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                 .foregroundColor(phase == .listening ? UltronTheme.crimsonBright : UltronTheme.gold)
 
-                            HStack(spacing: 12) {
-                                Image(systemName: alwaysOn ? "lock.open.display" : "moon.stars")
-                                    .font(.system(size: 10))
-                                    .foregroundColor(alwaysOn ? UltronTheme.gold : UltronTheme.textSecondary)
+                            HStack(spacing: 10) {
+                                HStack(spacing: 3) {
+                                    Image(systemName: isCharging ? "bolt.fill" : (ecoActive ? "leaf.fill" : "battery.75"))
+                                        .font(.system(size: 9))
+                                    Text("\(batteryPercent)%")
+                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                }
+                                .foregroundColor(ecoActive ? UltronTheme.gold : UltronTheme.textSecondary)
 
                                 HStack(spacing: 3) {
                                     Circle()
@@ -237,7 +247,7 @@ struct UltronCoreDialView: View {
             .scaleEffect(activityScale)
             .offset(burnInOffset)
             .onChange(of: now) { _, _ in
-                if dimmed {
+                if ecoActive {
                     let t = now.timeIntervalSince1970
                     burnInOffset = CGSize(
                         width: sin(t * 0.08) * 3.0,
@@ -264,7 +274,7 @@ struct UltronCoreDialView: View {
         case .thinking: return "PROCESSING..."
         case .speaking: return "SPEAKING..."
         case .screensaver: return "TOUCH TO ASSIST"
-        case .idle: return dimmed ? "TOUCH TO ASSIST" : "ALWAYS READY"
+        case .idle: return dimmed ? "TOUCH TO ASSIST" : (ecoActive ? "ECO · ALWAYS ON" : "ALWAYS READY")
         }
     }
 

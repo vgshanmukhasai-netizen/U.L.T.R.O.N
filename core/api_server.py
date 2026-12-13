@@ -263,6 +263,23 @@ class MobilePairingRequest(BaseModel):
     save_to_env: bool = True
 
 
+class VoiceSynthesizeRequest(BaseModel):
+    text: str
+
+
+class MobileMessageIngestRequest(BaseModel):
+    app: str = "whatsapp"
+    sender: str
+    text: str
+
+
+class GeminiConfigureRequest(BaseModel):
+    api_key: str
+    model: str | None = None
+    save_to_env: bool = True
+    verify: bool = True
+
+
 def _default_agents() -> list[dict[str, Any]]:
     return [
         {
@@ -440,6 +457,7 @@ class UltronService:
         self._agents = _default_agents()
         self._activities: deque[dict[str, Any]] = deque(maxlen=40)
         self._neural_pulses: deque[dict[str, Any]] = deque(maxlen=40)
+        self._mobile_messages: deque[dict[str, Any]] = deque(maxlen=30)
         self._pending_approvals: dict[str, dict[str, Any]] = {}
         self._ws_clients: set[WebSocket] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -540,9 +558,14 @@ class UltronService:
         mp3_path, spoken = self.tts.prepare_audio(spoken_text)
         self.tts.speak_prepared_async(mp3_path, spoken)
 
-    def _emit_and_speak_reply(self, assistant_msg: dict[str, Any], extend_convo: bool = False) -> None:
+    def _emit_and_speak_reply(
+        self,
+        assistant_msg: dict[str, Any],
+        extend_convo: bool = False,
+        speak: bool = True,
+    ) -> None:
         reply_text = str(assistant_msg.get("content") or "")
-        if self.tts.enabled and reply_text.strip():
+        if speak and self.tts.enabled and reply_text.strip():
             mp3_path, spoken = self.tts.prepare_audio(reply_text)
             self.tts.speak_prepared_async(
                 mp3_path,
@@ -845,7 +868,7 @@ class UltronService:
             "assistant": assistant_msg,
         }
 
-    def execute_tutor_skill(self, skill_id: str) -> dict[str, Any]:
+    def execute_tutor_skill(self, skill_id: str, speak: bool = True) -> dict[str, Any]:
         skill = self.tutor_engine.get_skill(skill_id)
         if skill is None:
             return {"ok": False, "error": "Skill not found"}
@@ -889,7 +912,7 @@ class UltronService:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
         self.record_activity(f"Ran taught skill: {skill.name}", "automation")
-        self._emit_and_speak_reply(assistant_msg, extend_convo=False)
+        self._emit_and_speak_reply(assistant_msg, extend_convo=False, speak=speak)
         return {
             "ok": all_ok,
             "skill": updated_skill.model_dump(mode="json"),
@@ -1248,6 +1271,8 @@ class UltronService:
         lower_clean = cleaned.lower().rstrip(".!?")
 
         def _should_speak_current(extra_guard: bool = True) -> bool:
+            if source == "iphone":
+                return False
             if not extra_guard or not self.tts.enabled:
                 return False
             if command_seq is None:
@@ -1474,7 +1499,7 @@ class UltronService:
                 "latency_ms": 0,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg}
 
         if norm_cmd in {
@@ -1497,7 +1522,7 @@ class UltronService:
                 "latency_ms": 0,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg}
 
         taught_rule = None if attachment_text else self.tutor_engine.parse_teach_command(cleaned)
@@ -1523,7 +1548,7 @@ class UltronService:
                 "latency_ms": 0,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg, "lesson": lesson.model_dump(mode="json")}
 
         if norm_cmd in {"open tutor", "open tutor studio", "show tutor", "tutor studio"}:
@@ -1540,7 +1565,7 @@ class UltronService:
                 "latency_ms": 0,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg}
 
         if norm_cmd in {"run tutor audit", "tutor audit", "grade ultron", "check ultron mastery"}:
@@ -1563,7 +1588,7 @@ class UltronService:
                 "latency_ms": 0,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg, "audit": audit.model_dump(mode="json")}
 
         if norm_cmd in {
@@ -1588,7 +1613,7 @@ class UltronService:
                 "latency_ms": 0,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg}
 
         if norm_cmd in {
@@ -1624,7 +1649,7 @@ class UltronService:
                 "latency_ms": 0,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice" or count > 0))
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice" or count > 0), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg}
 
         if norm_cmd in {
@@ -1652,7 +1677,7 @@ class UltronService:
                 "latency_ms": 0,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
-            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"))
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg}
 
         if lower_clean in {
@@ -1803,7 +1828,7 @@ class UltronService:
 
         matched_skill = None if (attachment_text or agent_id) else self.tutor_engine.match_skill(cleaned)
         if matched_skill is not None:
-            skill_res = self.execute_tutor_skill(matched_skill.id)
+            skill_res = self.execute_tutor_skill(matched_skill.id, speak=(source != "iphone"))
             return {
                 "ok": skill_res["ok"],
                 "user": user_msg,
@@ -2605,6 +2630,29 @@ class UltronService:
             )
         return {"ok": True, **self.get_mobile_pairing_status(include_token=True)}
 
+    def ingest_mobile_message(self, app: str, sender: str, text: str) -> dict[str, Any]:
+        """Store an incoming iPhone message relay item (e.g., WhatsApp) for ULTRON readout."""
+        entry = {
+            "id": uuid.uuid4().hex[:8],
+            "app": (app or "whatsapp").strip().lower(),
+            "sender": (sender or "Unknown").strip()[:80],
+            "text": (text or "").strip()[:800],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        with self._lock:
+            self._mobile_messages.appendleft(entry)
+        self.record_activity(f"Relayed {entry['app'].title()} message from {entry['sender']}", "system")
+        return entry
+
+    def get_mobile_messages(self, app: str | None = None, limit: int = 10) -> list[dict[str, Any]]:
+        """Return recent relayed mobile messages, optionally filtered by app."""
+        with self._lock:
+            items = list(self._mobile_messages)
+        if app:
+            target = app.strip().lower()
+            items = [item for item in items if item.get("app") == target]
+        return items[: max(1, min(30, int(limit)))]
+
     def shutdown(self) -> None:
         self.screen_watcher.stop()
         self.autonomous_manager.stop()
@@ -3137,6 +3185,43 @@ def create_app(
             req.rotate_token,
             req.save_to_env,
         )
+
+    @app.post("/api/voice/synthesize")
+    async def api_voice_synthesize(req: VoiceSynthesizeRequest) -> Response:
+        audio_bytes = await asyncio.to_thread(svc.tts.synthesize_mp3_bytes, req.text)
+        if not audio_bytes:
+            raise HTTPException(status_code=503, detail="Voice synthesis temporarily unavailable")
+        return Response(content=audio_bytes, media_type="audio/mpeg")
+
+    @app.post("/api/mobile/messages/ingest")
+    async def api_mobile_messages_ingest(req: MobileMessageIngestRequest) -> dict[str, Any]:
+        entry = await asyncio.to_thread(svc.ingest_mobile_message, req.app, req.sender, req.text)
+        return {"ok": True, "message": entry}
+
+    @app.get("/api/mobile/messages/latest")
+    async def api_mobile_messages_latest(app: str | None = None, limit: int = 10) -> dict[str, Any]:
+        messages = await asyncio.to_thread(svc.get_mobile_messages, app, limit)
+        return {"messages": messages}
+
+    @app.post("/api/brain/gemini")
+    async def api_brain_configure_gemini(req: GeminiConfigureRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.brain.configure_gemini, req.api_key, req.model, req.verify)
+        cleaned_key = (req.api_key or "").strip().strip('"').strip("'")
+        if req.save_to_env and (res.get("connected") or cleaned_key == ""):
+            env_path = getattr(svc, "_env_path", None) or svc.google_workspace._env_path
+            await asyncio.to_thread(
+                update_env_file,
+                env_path,
+                {
+                    "GEMINI_API_KEY": cleaned_key,
+                    "GEMINI_MODEL": str(res.get("model") or svc.settings.gemini_model),
+                },
+            )
+        if res.get("connected"):
+            svc.record_activity(f"Gemini API live -> {res.get('model')}", "brain")
+            svc.emit_neural_pulse("ultron_core", "llm_brain", f"Shifted to {res.get('model')}", "cognition", 1.2)
+        svc.broadcast({"type": "telemetry", "data": await asyncio.to_thread(svc.get_telemetry_payload)})
+        return res
 
     @app.post("/api/research")
     async def api_research(req: ResearchRequest) -> dict[str, Any]:

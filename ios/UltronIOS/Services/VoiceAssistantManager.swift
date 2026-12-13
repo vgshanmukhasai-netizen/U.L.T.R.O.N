@@ -3,7 +3,7 @@ import Foundation
 import Speech
 
 @MainActor
-final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @Published var isListening: Bool = false
     @Published var isSpeaking: Bool = false
     @Published var audioLevel: Double = 0.0
@@ -12,6 +12,7 @@ final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesiz
     private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-IN")) ?? SFSpeechRecognizer()
     private let audioEngine = AVAudioEngine()
     private let synthesizer = AVSpeechSynthesizer()
+    private var audioPlayer: AVAudioPlayer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var silenceTimer: Timer?
@@ -150,7 +151,69 @@ final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesiz
         audioLevel = 0.0
     }
 
-    func speak(_ text: String, onFinish: (() -> Void)? = nil) {
+    func speakWithUltronVoice(
+        _ text: String,
+        client: UltronClient,
+        settings: UltronSettingsStore,
+        onFinish: (() -> Void)? = nil
+    ) async {
+        stopSpeaking()
+        let cleaned = text.replacingOccurrences(of: "**", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            onFinish?()
+            return
+        }
+
+        if settings.usePcNeuralVoice && !settings.pcBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let mp3Data = await client.synthesizeUltronVoice(cleaned, settings: settings) {
+                if playMp3Data(mp3Data, onFinish: onFinish) {
+                    return
+                }
+            }
+        }
+
+        speakLocally(cleaned, onFinish: onFinish)
+    }
+
+    private func playMp3Data(_ data: Data, onFinish: (() -> Void)?) -> Bool {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try session.setActive(true)
+
+            let player = try AVAudioPlayer(data: data)
+            player.delegate = self
+            player.volume = 1.0
+            player.prepareToPlay()
+            self.audioPlayer = player
+            self.onSpeakFinish = onFinish
+            self.isSpeaking = true
+            return player.play()
+        } catch {
+            self.audioPlayer = nil
+            self.isSpeaking = false
+            return false
+        }
+    }
+
+    private func selectBestMaleUltronVoice() -> AVSpeechSynthesisVoice? {
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+        let preferredNames = ["Aaron", "Evan", "Daniel", "Arthur", "Rishi", "Gordon", "Oliver"]
+        if let enhanced = voices.first(where: { v in
+            v.quality == .enhanced && (v.gender == .male || preferredNames.contains(where: { v.name.contains($0) }))
+        }) {
+            return enhanced
+        }
+        if let male = voices.first(where: { v in
+            v.gender == .male || preferredNames.contains(where: { v.name.contains($0) })
+        }) {
+            return male
+        }
+        return AVSpeechSynthesisVoice(language: "en-US")
+    }
+
+    func speakLocally(_ text: String, onFinish: (() -> Void)? = nil) {
         stopSpeaking()
         let cleaned = text.replacingOccurrences(of: "**", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -164,24 +227,37 @@ final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesiz
             try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             try session.setActive(true)
         } catch {
-            // Continue with default route
+            // Continue with default audio route
         }
 
         let utterance = AVSpeechUtterance(string: cleaned)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
-        utterance.rate = 0.50
-        utterance.pitchMultiplier = 0.88
+        utterance.voice = selectBestMaleUltronVoice()
+        utterance.rate = 0.48
+        utterance.pitchMultiplier = 0.78
         onSpeakFinish = onFinish
         isSpeaking = true
         synthesizer.speak(utterance)
     }
 
     func stopSpeaking() {
+        if let player = audioPlayer, player.isPlaying {
+            player.stop()
+        }
+        audioPlayer = nil
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
         isSpeaking = false
         onSpeakFinish = nil
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            self?.audioPlayer = nil
+            self?.isSpeaking = false
+            self?.onSpeakFinish?()
+            self?.onSpeakFinish = nil
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

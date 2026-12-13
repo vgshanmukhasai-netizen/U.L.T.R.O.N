@@ -17,6 +17,7 @@ targets:
     platform: iOS
     sources:
       - path: UltronIOS
+      - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shannu.ultron
@@ -35,6 +36,7 @@ targets:
     platform: iOS
     sources:
       - path: UltronWidget
+      - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shannu.ultron.widget

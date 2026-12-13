@@ -3,6 +3,7 @@ import UIKit
 
 enum PhoneActionRouter {
     static let quickApps: [UltronQuickApp] = [
+        UltronQuickApp(id: "whatsapp", name: "WhatsApp", icon: "message.circle.fill", scheme: "whatsapp://", accent: UltronTheme.goldBright),
         UltronQuickApp(id: "ytmusic", name: "YT Music", icon: "music.note", scheme: "youtubemusic://", accent: UltronTheme.crimsonBright),
         UltronQuickApp(id: "music", name: "Apple Music", icon: "headphones", scheme: "music://", accent: UltronTheme.goldBright),
         UltronQuickApp(id: "mail", name: "Mail", icon: "envelope.fill", scheme: "mailto:", accent: UltronTheme.gold),
@@ -43,9 +44,40 @@ enum PhoneActionRouter {
     }
 
     @MainActor
+    static func readCopiedMessage() -> String? {
+        let text = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    private static func extractPhoneDigits(from raw: String) -> String {
+        let allowed = Set("+0123456789")
+        return String(raw.filter { allowed.contains($0) })
+    }
+
+    @MainActor
     static func tryHandleLocally(_ rawText: String) -> String? {
         let lower = rawText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
+        if lower == "open whatsapp" {
+            return openScheme("whatsapp://") ? "Opening WhatsApp on your iPhone, Shannu." : "WhatsApp is not installed on this iPhone."
+        }
+        if lower == "open phone" || lower == "open calls" {
+            return openScheme("tel://") ? "Opening Phone app, Shannu." : nil
+        }
+        if lower.hasPrefix("call ") || lower.hasPrefix("dial ") {
+            let digits = extractPhoneDigits(from: lower)
+            if digits.count >= 3 && openScheme("tel://\(digits)") {
+                return "Calling \(digits) from your iPhone, Shannu."
+            }
+        }
+        if lower.hasPrefix("text busy ") || lower.hasPrefix("busy reply ") {
+            let digits = extractPhoneDigits(from: lower)
+            let msg = "Hey, I'm busy right now — ULTRON let me know you called. I'll call you back soon!"
+            let encoded = msg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? msg
+            if digits.count >= 3 && openScheme("sms:\(digits)&body=\(encoded)") {
+                return "Drafted a busy callback text to \(digits), Shannu."
+            }
+        }
         if lower == "open calendar on iphone" || lower == "open my iphone calendar" {
             return openScheme("calshow://") ? "Opening Apple Calendar on your iPhone, Shannu." : nil
         }

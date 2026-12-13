@@ -1,11 +1,12 @@
 # U.L.T.R.O.N OS — Native iPhone 15 App
 
 Native SwiftUI iOS 17+ app built specifically for **iPhone 15** with:
-- **Gold & Crimson Concentric HUD Dial** matching your Windows desktop ULTRON core.
-- **Always-On OLED Screensaver Mode**: Keeps your iPhone screen awake with true OLED black background, auto-dims cleanly with anti-burn-in pixel shift, and wakes immediately to **Touch-to-Assist** voice recognition when you touch anywhere.
-- **6 Radial HUD Shortcuts**: Morning Briefing/Calendar, Music (`youtubemusic://` / Apple Music), Voice Mic, Quick Apps & Skills Launchpad, Gmail Check, and Study Mode.
-- **Lock Screen & StandBy Widgets** (`WidgetKit`) + **Siri / iPhone Back-Tap** (`AppIntents`).
-- **Dual Brain**: Connects over Wi-Fi directly to your Windows PC ULTRON (`X-ULTRON-Token` authenticated), with standalone **Gemini 2.5 Flash** cloud fallback on 5G/cellular.
+- **Exact Laptop ULTRON App Icon** (`1024×1024` opaque `AppIcon.png` exported from `assets/ultron.png`).
+- **Exact ULTRON Neural Voice on iPhone**: Speaks using your laptop ULTRON's real Edge TTS bass neural voice (`POST /api/voice/synthesize`, `en-US-ChristopherNeural`, pitch `-7Hz`) over Wi-Fi, and selects the deepest enhanced male iOS voice when offline on 5G.
+- **Ultra-Low Battery OLED Always-On Screensaver**: Uses true `#000000` OLED black, pauses GPU rotation animations, slows timer ticks to 60s, shifts pixels `±3pt` to prevent burn-in, and dims brightness cleanly (`0.10` -> restores on touch).
+- **Gold & Crimson Concentric HUD Dial + 6 Radial Actions**: Briefing/Calendar, Music (`youtubemusic://` / Apple Music), Voice Mic, Quick Apps & Skills Launchpad, Read WhatsApp, and Study Mode.
+- **Lock Screen & StandBy Widgets (`WidgetKit`)** + **Dynamic Island Live Activity (`ActivityKit`)** + **Siri / Back-Tap / Shortcuts Auto-Start (`AppIntents`)**.
+- **Transparent Glass & See-Through AR Backdrops**: Switch anytime between **Frosted Glass** (float ULTRON over a screenshot of your iPhone Home Screen / wallpaper), **Live Camera AR** (rear camera softly visible behind frosted ULTRON glass), and **OLED Black** (`#000000` eco screensaver).
 
 ---
 
@@ -17,21 +18,39 @@ Native SwiftUI iOS 17+ app built specifically for **iPhone 15** with:
 5. Drag `ULTRON-iOS.ipa` into Sideloadly, enter your Apple ID, and click **Start**.
 6. On your iPhone 15: **Settings → General → VPN & Device Management** → trust your developer certificate, then launch **U.L.T.R.O.N**.
 
-> Tip: With a free Apple ID, Sideloadly / AltStore automatically refreshes every 7 days over Wi-Fi; a paid Apple Developer account signs for 1 year.
-
 ## Option B: Deploy Directly from Xcode on a Mac
 1. Open Terminal in `ios/` and run `./generate_xcode_project.sh` (generates both `UltronIOS` + `UltronWidgetExtension`), or open `UltronIOS.xcodeproj` directly in Xcode.
-2. Select the `UltronIOS` target (and `UltronWidgetExtension` if generated) → **Signing & Capabilities** → pick your **Team**.
+2. Select `UltronIOS` (and `UltronWidgetExtension`) → **Signing & Capabilities** → pick your **Team**.
 3. Connect your **iPhone 15** via USB-C and hit **Run (`⌘R`)**.
 
 ---
 
-## Setting Up Always-On HUD, StandBy & Back-Tap on iPhone 15
-1. **Always-On Screensaver**: Open **U.L.T.R.O.N** and tap the Gear icon → ensure **Keep Screen Always-On (HUD Screensaver)** is ON. Leave ULTRON open on your desk/stand — it automatically dims to an OLED clock screensaver and wakes to listen the moment you touch the screen.
-2. **Lock Screen & StandBy Mode**: Long-press your Lock Screen (or place your iPhone 15 horizontally on a charger for **StandBy Mode**) and add the **U.L.T.R.O.N HUD** widget for one-tap assist.
-3. **Summon From Any App (Back Tap)**: Go to **iPhone Settings → Accessibility → Touch → Back Tap → Double Tap** → choose **Ask ULTRON**.
+## Setting Up Phone Features (With iOS Capabilities & Limits)
 
-## Pairing iPhone 15 to Your Windows PC ULTRON
-1. On your Windows PC ULTRON app, go to **Settings → iPhone 15 Native Companion Pairing**.
-2. Enable **LAN Mobile Bridge**, copy the **PC Companion URL** (`http://<PC-IP>:8765`) and **Pairing Token**, and restart ULTRON on your PC so it binds to your local Wi-Fi adapter.
-3. On iPhone 15 **U.L.T.R.O.N → Settings (Gear)**, paste both and tap **Test PC Connection**. Optionally also add your **Gemini API Key** so ULTRON still works away from home Wi-Fi.
+1. **Pairing & Getting Real ULTRON Voice**:
+   - On your Windows PC ULTRON app: **Settings → iPhone 15 Native Companion Pairing** → Enable **LAN Mobile Bridge** → copy URL & token and restart ULTRON once.
+   - On iPhone 15 **U.L.T.R.O.N → Settings (Gear)**: paste PC URL & token, tap **Test PC Connection**, and keep **Use Exact PC ULTRON Voice** ON.
+   - Add your **Gemini API Key** too so ULTRON works standalone anywhere on 5G.
+
+2. **Ultra-Low Battery OLED Screensaver**:
+   - In **U.L.T.R.O.N → Settings**, keep **Keep Screen Always-On** and **Ultra-Low Battery Eco Mode** ON.
+   - After your configured idle delay (default `30s`), animations pause, screen dims to `0.10`, and ticks drop to 1/minute — touching anywhere wakes ULTRON immediately.
+
+3. **Auto-Start on Unlock / Charger / Back-Tap**:
+   - *Apple iOS security note*: iOS does not expose a silent background "screen unlocked" app-launch API to third-party apps.
+   - The native Apple way:
+     - **Lock Screen & StandBy**: Add the **U.L.T.R.O.N HUD** widget on your Lock Screen or StandBy charging dock — one tap launches `ultron://assist`.
+     - **Back-Tap**: **iPhone Settings → Accessibility → Touch → Back Tap → Double Tap → Ask ULTRON** (or **Start ULTRON HUD**).
+     - **Shortcuts Automation**: Apple **Shortcuts → Automation → Charger Connected / Focus Turned On / When App Opens → Run Immediately → Start ULTRON HUD**.
+
+4. **Answering Incoming Calls**:
+   - *Apple iOS security note*: Apple restricts carrier phone-call interception/auto-answer to iOS system Accessibility & CallKit VoIP apps.
+   - Enable native hands-free answering on iPhone 15: **Settings → Accessibility → Touch → Call Audio Routing → Auto-Answer Calls** (set e.g. `3 seconds`, Speaker/Bluetooth).
+   - You can also tell ULTRON `"call <number>"` or `"text busy <number>"` directly from the HUD.
+
+5. **Reading WhatsApp Messages**:
+   - *Apple iOS security note*: iOS sandboxes WhatsApp's local database from other apps.
+   - Three clean supported ways to have ULTRON read WhatsApp messages aloud in ULTRON's voice:
+     1. **Copy & Tap**: Copy any WhatsApp message and tap **Read WhatsApp** (or say `"read whatsapp"`).
+     2. **Share / Shortcuts**: Run the **Read Message with ULTRON** Shortcut (`ultron://read?text=...`), or relay notifications to `POST /api/mobile/messages/ingest` on your PC ULTRON.
+     3. **Live Hands-Free**: **Settings → Siri & Search → Announce Notifications → WhatsApp**.

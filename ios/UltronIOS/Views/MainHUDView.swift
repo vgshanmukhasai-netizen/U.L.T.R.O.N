@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 struct MainHUDView: View {
@@ -7,14 +8,15 @@ struct MainHUDView: View {
 
     var body: some View {
         ZStack {
-            UltronTheme.oledBlack
+            // Adaptive HUD Backdrop: Frosted Wallpaper Glass / Live Camera AR / OLED Black
+            hudBackdropLayer
                 .ignoresSafeArea()
 
-            // Subtle ambient gold/crimson core aura behind OLED screen
+            // Subtle ambient gold/crimson core aura behind HUD
             RadialGradient(
                 gradient: Gradient(colors: [
-                    UltronTheme.gold.opacity(appState.isScreensaverDimmed ? 0.04 : 0.12),
-                    UltronTheme.crimson.opacity(appState.isScreensaverDimmed ? 0.02 : 0.06),
+                    UltronTheme.gold.opacity(appState.ecoActive ? 0.03 : 0.12),
+                    UltronTheme.crimson.opacity(appState.ecoActive ? 0.015 : 0.06),
                     Color.clear,
                 ]),
                 center: .center,
@@ -28,7 +30,7 @@ struct MainHUDView: View {
                 VStack(spacing: 10) {
                     TopCrimsonArc()
                         .frame(height: 16)
-                        .opacity(appState.isScreensaverDimmed ? 0.35 : 0.95)
+                        .opacity(appState.isScreensaverDimmed ? 0.30 : 0.95)
 
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
@@ -70,9 +72,9 @@ struct MainHUDView: View {
                             .overlay(Capsule().stroke(UltronTheme.glassBorder, lineWidth: 1.2))
                     )
                     .padding(.horizontal, 32)
-                    .opacity(appState.isScreensaverDimmed ? 0.38 : 1.0)
+                    .opacity(appState.isScreensaverDimmed ? 0.32 : 1.0)
 
-                    HStack(spacing: 18) {
+                    HStack(spacing: 12) {
                         Button {
                             registerTouch()
                             appState.showSettingsSheet = true
@@ -86,13 +88,16 @@ struct MainHUDView: View {
                         }
 
                         Button {
-                            registerTouch()
-                            appState.isScreensaverDimmed.toggle()
+                            if appState.isScreensaverDimmed {
+                                registerTouch()
+                            } else {
+                                appState.setScreensaverDimmed(true)
+                            }
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: appState.isScreensaverDimmed ? "sun.max.fill" : "sparkles")
+                                Image(systemName: appState.ecoActive ? "leaf.fill" : "sparkles")
                                     .font(.system(size: 11))
-                                Text(appState.isScreensaverDimmed ? "SCREENSAVER" : appState.activeModel.uppercased())
+                                Text(appState.isScreensaverDimmed ? "ECO SCREENSAVER" : appState.activeModel.uppercased())
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                             }
                             .foregroundColor(UltronTheme.goldBright)
@@ -101,18 +106,41 @@ struct MainHUDView: View {
                             .background(Capsule().fill(UltronTheme.panelDark))
                             .overlay(Capsule().stroke(UltronTheme.glassBorder, lineWidth: 1))
                         }
+
+                        Button {
+                            registerTouch()
+                            let modes = BackdropMode.allCases
+                            if let idx = modes.firstIndex(of: appState.settings.backdropMode) {
+                                appState.settings.backdropMode = modes[(idx + 1) % modes.count]
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: appState.settings.backdropMode == .cameraAR ? "camera.viewfinder" : "rectangle.stack")
+                                    .font(.system(size: 10.5))
+                                Text(appState.settings.backdropMode.shortBadge)
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            }
+                            .foregroundColor(UltronTheme.textPrimary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(UltronTheme.panelDark))
+                            .overlay(Capsule().stroke(UltronTheme.glassBorder, lineWidth: 1))
+                        }
                     }
-                    .opacity(appState.isScreensaverDimmed ? 0.45 : 1.0)
+                    .opacity(appState.isScreensaverDimmed ? 0.40 : 1.0)
                 }
                 .padding(.top, 8)
 
                 Spacer(minLength: 4)
 
-                // Center ULTRON HUD Dial (matching reference image layout in Gold & Crimson)
+                // Center ULTRON HUD Dial (OLED eco-aware)
                 UltronCoreDialView(
                     phase: appState.phase,
                     audioLevel: appState.voice.audioLevel,
                     dimmed: appState.isScreensaverDimmed,
+                    ecoActive: appState.ecoActive,
+                    batteryPercent: appState.batteryPercent,
+                    isCharging: appState.isCharging,
                     pcOnline: appState.pcOnline,
                     alwaysOn: appState.settings.alwaysOnScreensaver,
                     unreadEmails: appState.unreadEmails,
@@ -125,7 +153,7 @@ struct MainHUDView: View {
 
                 Spacer(minLength: 4)
 
-                // Latest one-line live response preview when screensaver is awake
+                // Latest one-line live response preview when awake
                 if !appState.isScreensaverDimmed, let last = appState.messages.last {
                     Button {
                         registerTouch()
@@ -156,7 +184,7 @@ struct MainHUDView: View {
                     BottomCrimsonBracket()
                         .frame(height: 26)
                         .padding(.horizontal, 60)
-                        .opacity(appState.isScreensaverDimmed ? 0.35 : 0.95)
+                        .opacity(appState.isScreensaverDimmed ? 0.30 : 0.95)
 
                     Button {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -164,7 +192,7 @@ struct MainHUDView: View {
                             registerTouch()
                             appState.wakeFromScreensaverAndAssist(startListening: false)
                         } else {
-                            appState.isScreensaverDimmed = true
+                            appState.setScreensaverDimmed(true)
                         }
                     } label: {
                         ZStack {
@@ -211,9 +239,10 @@ struct MainHUDView: View {
                !appState.showAppsSheet,
                !appState.showSettingsSheet,
                appState.phase == .idle,
+               !appState.isScreensaverDimmed,
                Date().timeIntervalSince(lastTouchAt) > appState.settings.autoDimSeconds {
                 withAnimation(.easeInOut(duration: 0.6)) {
-                    appState.isScreensaverDimmed = true
+                    appState.setScreensaverDimmed(true)
                 }
             }
         }
@@ -239,7 +268,40 @@ struct MainHUDView: View {
 
     private func registerTouch() {
         lastTouchAt = Date()
-        appState.isScreensaverDimmed = false
+        appState.setScreensaverDimmed(false)
+    }
+
+    @ViewBuilder
+    private var hudBackdropLayer: some View {
+        if appState.isScreensaverDimmed || appState.settings.backdropMode == .oledBlack {
+            UltronTheme.oledBlack
+        } else if appState.settings.backdropMode == .cameraAR {
+            ZStack {
+                CameraARBackdropView(isActive: !appState.isScreensaverDimmed)
+                Color.black.opacity(appState.settings.glassTintOpacity)
+            }
+        } else {
+            ZStack {
+                if let img = appState.customBackdropImage {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 6)
+                    Color.black.opacity(appState.settings.glassTintOpacity)
+                } else {
+                    LinearGradient(
+                        gradient: Gradient(colors: [
+                            Color(red: 14 / 255, green: 14 / 255, blue: 20 / 255),
+                            Color(red: 5 / 255, green: 5 / 255, blue: 8 / 255),
+                        ]),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    GlassMatrixOverlay()
+                        .opacity(0.22)
+                }
+            }
+        }
     }
 
     private var radialSlots: [RadialSlot] {
@@ -260,10 +322,9 @@ struct MainHUDView: View {
                 registerTouch()
                 appState.showAppsSheet = true
             },
-            RadialSlot(id: "mail", angleDegrees: 145, icon: "envelope.fill", label: "Check Gmail", accentCrimson: false) {
+            RadialSlot(id: "whatsapp", angleDegrees: 145, icon: "message.circle.fill", label: "Read WhatsApp", accentCrimson: false) {
                 registerTouch()
-                appState.showAssistSheet = true
-                Task { await appState.sendUserQuery("check my gmail") }
+                Task { await appState.readWhatsAppMessages() }
             },
             RadialSlot(id: "study", angleDegrees: -145, icon: "bolt.fill", label: "Study Mode", accentCrimson: false) {
                 registerTouch()
@@ -306,11 +367,34 @@ struct BottomCrimsonBracket: View {
     }
 }
 
+struct GlassMatrixOverlay: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let step: CGFloat = 28
+            var path = Path()
+            var x: CGFloat = 0
+            while x <= size.width {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+                x += step
+            }
+            var y: CGFloat = 0
+            while y <= size.height {
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
+                y += step
+            }
+            ctx.stroke(path, with: .color(UltronTheme.gold.opacity(0.22)), lineWidth: 0.5)
+        }
+        .ignoresSafeArea()
+    }
+}
+
 struct AssistSheetView: View {
     @EnvironmentObject private var appState: AppState
     @State private var draft: String = ""
 
-    private let chips = ["Check my Gmail", "What's on my calendar?", "Study Mode", "Coding Mode", "Play Music"]
+    private let chips = ["Read WhatsApp", "Check my Gmail", "What's on my calendar?", "Study Mode", "Play Music"]
 
     var body: some View {
         VStack(spacing: 12) {
@@ -319,7 +403,7 @@ struct AssistSheetView: View {
                     Text("U.L.T.R.O.N ASSIST")
                         .font(.system(size: 13, weight: .bold, design: .monospaced))
                         .foregroundColor(UltronTheme.goldBright)
-                    Text(appState.pcOnline ? "Linked to Windows PC Command Core" : "Standalone iPhone 15 Intelligence")
+                    Text("\(appState.routeState.rawValue) · \(appState.pcOnline ? "PC Voice" : "iPhone 15")")
                         .font(.system(size: 11))
                         .foregroundColor(UltronTheme.textSecondary)
                 }
@@ -472,16 +556,16 @@ struct QuickAppsSheetView: View {
             Divider().overlay(UltronTheme.glassBorder)
 
             HStack(spacing: 10) {
-                Button("Study Mode") {
+                Button("Read WhatsApp") {
                     dismiss()
-                    Task { await appState.triggerSkill("skill-study-mode", label: "Study Mode") }
+                    Task { await appState.readWhatsAppMessages() }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(UltronTheme.gold)
 
-                Button("Coding Mode") {
+                Button("Study Mode") {
                     dismiss()
-                    Task { await appState.triggerSkill("skill-coding-mode", label: "Coding Mode") }
+                    Task { await appState.triggerSkill("skill-study-mode", label: "Study Mode") }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(UltronTheme.crimson)
@@ -497,10 +581,100 @@ struct UltronSettingsView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var statusBanner: String = ""
+    @State private var geminiBanner: String = ""
+    @State private var verifyingGemini: Bool = false
+    @State private var selectedPhotoItem: PhotosPickerItem?
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("Transparent Glass, AR & Dynamic Island") {
+                    Picker("Backdrop Mode", selection: Binding(
+                        get: { appState.settings.backdropMode },
+                        set: { appState.settings.backdropMode = $0 }
+                    )) {
+                        ForEach(BackdropMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        Label(
+                            appState.customBackdropImage == nil
+                                ? "Pick Home Screen Screenshot / Wallpaper"
+                                : "Change Frosted Glass Wallpaper",
+                            systemImage: "photo.on.rectangle.angled"
+                        )
+                    }
+                    .onChange(of: selectedPhotoItem) { _, newItem in
+                        guard let newItem else { return }
+                        Task {
+                            if let data = try? await newItem.loadTransferable(type: Data.self) {
+                                await MainActor.run {
+                                    appState.updateBackdropImage(from: data)
+                                }
+                            }
+                        }
+                    }
+
+                    if appState.customBackdropImage != nil {
+                        Button("Clear Wallpaper", role: .destructive) {
+                            appState.clearBackdropImage()
+                        }
+                    }
+
+                    VStack(alignment: .leading) {
+                        Text("Glass Tint Darkness: \(Int(appState.settings.glassTintOpacity * 100))%")
+                            .font(.subheadline)
+                        Slider(value: $appState.settings.glassTintOpacity, in: 0.15...0.80, step: 0.05)
+                            .tint(UltronTheme.gold)
+                    }
+
+                    Toggle("Pin ULTRON to Dynamic Island & Lock Screen", isOn: $appState.settings.liveActivityEnabled)
+                        .onChange(of: appState.settings.liveActivityEnabled) { _, _ in
+                            appState.syncLiveActivity()
+                        }
+                }
+
+                Section("Gemini AI Key (Dataset -> Live API Auto-Shift)") {
+                    HStack {
+                        Text("Active Route")
+                        Spacer()
+                        Text(appState.routeState.rawValue)
+                            .font(.caption.monospaced())
+                            .foregroundColor(appState.routeState == .geminiReady || appState.routeState == .pcReady ? UltronTheme.goldBright : UltronTheme.crimsonBright)
+                    }
+                    SecureField("Paste AIza... Gemini API Key", text: $appState.settings.geminiApiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Picker("Gemini Model", selection: $appState.settings.geminiModel) {
+                        Text("gemini-2.5-flash").tag("gemini-2.5-flash")
+                        Text("gemini-2.0-flash").tag("gemini-2.0-flash")
+                        Text("gemini-2.5-flash-lite").tag("gemini-2.5-flash-lite")
+                    }
+                    Button {
+                        verifyingGemini = true
+                        geminiBanner = ""
+                        Task {
+                            let res = await appState.verifyAndShiftToGemini()
+                            verifyingGemini = false
+                            geminiBanner = res.ok
+                                ? "Verified! Shifted from Instant Dataset -> \(res.model)."
+                                : (res.error ?? "Verification failed — staying on Instant Dataset.")
+                        }
+                    } label: {
+                        Text(verifyingGemini ? "Verifying Gemini Key..." : "Connect & Verify Gemini Key")
+                    }
+                    .disabled(verifyingGemini)
+
+                    if !geminiBanner.isEmpty || !appState.geminiError.isEmpty {
+                        Text(geminiBanner.isEmpty ? appState.geminiError : geminiBanner)
+                            .font(.caption)
+                            .foregroundColor(appState.routeState == .geminiReady ? UltronTheme.goldBright : UltronTheme.crimsonBright)
+                    }
+                    TextField("Operator Name", text: $appState.settings.operatorName)
+                }
+
                 Section("Windows PC ULTRON Link (Wi-Fi)") {
                     TextField("PC URL (e.g. http://192.168.1.24:8765)", text: $appState.settings.pcBaseUrl)
                         .keyboardType(.URL)
@@ -524,31 +698,28 @@ struct UltronSettingsView: View {
                     }
                 }
 
-                Section("Standalone 5G / Cellular Fallback") {
-                    SecureField("Gemini API Key (when away from PC)", text: $appState.settings.geminiApiKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Operator Name", text: $appState.settings.operatorName)
-                }
-
-                Section("Always-On OLED Screensaver & Voice") {
+                Section("ULTRON Voice & Low-Battery OLED Screensaver") {
+                    Toggle("Use Exact PC ULTRON Voice (Edge TTS)", isOn: $appState.settings.usePcNeuralVoice)
+                    Toggle("Speak ULTRON Replies Out Loud", isOn: $appState.settings.speakResponses)
                     Toggle("Keep Screen Always-On (HUD Screensaver)", isOn: $appState.settings.alwaysOnScreensaver)
                         .onChange(of: appState.settings.alwaysOnScreensaver) { _, _ in
                             appState.applyIdleTimerPolicy()
                         }
+                    Toggle("Ultra-Low Battery Eco Mode (Dim + 1m OLED Tick)", isOn: $appState.settings.lowBatteryEcoMode)
                     VStack(alignment: .leading) {
                         Text("Auto-Dim Screensaver Delay: \(Int(appState.settings.autoDimSeconds))s")
                             .font(.subheadline)
                         Slider(value: $appState.settings.autoDimSeconds, in: 15...180, step: 15)
                             .tint(UltronTheme.gold)
                     }
-                    Toggle("Speak ULTRON Replies Out Loud", isOn: $appState.settings.speakResponses)
                 }
 
-                Section("iPhone 15 Lock Screen, StandBy & Back-Tap") {
-                    Text("1. StandBy / Lock Screen: Long-press Lock Screen or dock iPhone sideways while charging -> add the U.L.T.R.O.N Widget.")
+                Section("iPhone 15 Calls, WhatsApp & Auto-Start Setup") {
+                    Text("• Auto-Start on Unlock/Dock/Back-Tap: Shortcuts app -> Automation (or Accessibility -> Touch -> Back Tap) -> run 'Start ULTRON HUD' or 'Ask ULTRON'.")
                         .font(.caption)
-                    Text("2. Summon From Anywhere: iPhone Settings -> Accessibility -> Touch -> Back Tap -> Double Tap -> select 'Ask ULTRON'.")
+                    Text("• Hands-Free Answering Calls: iPhone Settings -> Accessibility -> Touch -> Call Audio Routing -> Auto-Answer Calls (set delay, e.g. 3s).")
+                        .font(.caption)
+                    Text("• Read WhatsApp Messages: Enable Settings -> Siri & Search -> Announce Notifications -> WhatsApp, or copy/share a message with 'Read Message with ULTRON'.")
                         .font(.caption)
                 }
             }

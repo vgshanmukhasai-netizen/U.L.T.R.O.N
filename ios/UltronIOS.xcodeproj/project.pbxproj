@@ -17,6 +17,11 @@
 		AA0000000000000000000108 /* MainHUDView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000208 /* MainHUDView.swift */; };
 		AA0000000000000000000109 /* UltronAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000209 /* UltronAppIntents.swift */; };
 		AA000000000000000000010A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020A /* Assets.xcassets */; };
+		AA000000000000000000010B /* InstantDatasetEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020C /* InstantDatasetEngine.swift */; };
+		AA000000000000000000010C /* UltronLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020D /* UltronLiveActivityAttributes.swift */; };
+		AA000000000000000000010D /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020E /* LiveActivityManager.swift */; };
+		AA000000000000000000010E /* BackdropStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020F /* BackdropStorage.swift */; };
+		AA000000000000000000010F /* CameraARBackdropView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000210 /* CameraARBackdropView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -32,6 +37,11 @@
 		AA0000000000000000000209 /* UltronAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronAppIntents.swift; sourceTree = "<group>"; };
 		AA000000000000000000020A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA000000000000000000020B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA000000000000000000020C /* InstantDatasetEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstantDatasetEngine.swift; sourceTree = "<group>"; };
+		AA000000000000000000020D /* UltronLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronLiveActivityAttributes.swift; sourceTree = "<group>"; };
+		AA000000000000000000020E /* LiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityManager.swift; sourceTree = "<group>"; };
+		AA000000000000000000020F /* BackdropStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackdropStorage.swift; sourceTree = "<group>"; };
+		AA0000000000000000000210 /* CameraARBackdropView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraARBackdropView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -49,6 +59,7 @@
 			isa = PBXGroup;
 			children = (
 				AA0000000000000000000401 /* UltronIOS */,
+				AA000000000000000000040A /* Shared */,
 				AA0000000000000000000409 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -90,6 +101,9 @@
 				AA0000000000000000000204 /* UltronClient.swift */,
 				AA0000000000000000000205 /* VoiceAssistantManager.swift */,
 				AA0000000000000000000206 /* PhoneActionRouter.swift */,
+				AA000000000000000000020C /* InstantDatasetEngine.swift */,
+				AA000000000000000000020E /* LiveActivityManager.swift */,
+				AA000000000000000000020F /* BackdropStorage.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -99,6 +113,7 @@
 			children = (
 				AA0000000000000000000207 /* UltronCoreDialView.swift */,
 				AA0000000000000000000208 /* MainHUDView.swift */,
+				AA0000000000000000000210 /* CameraARBackdropView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -109,6 +124,14 @@
 				AA0000000000000000000209 /* UltronAppIntents.swift */,
 			);
 			path = Intents;
+			sourceTree = "<group>";
+		};
+		AA000000000000000000040A /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				AA000000000000000000020D /* UltronLiveActivityAttributes.swift */,
+			);
+			path = Shared;
 			sourceTree = "<group>";
 		};
 		AA0000000000000000000409 /* Products */ = {
@@ -197,6 +220,11 @@
 				AA0000000000000000000107 /* UltronCoreDialView.swift in Sources */,
 				AA0000000000000000000108 /* MainHUDView.swift in Sources */,
 				AA0000000000000000000109 /* UltronAppIntents.swift in Sources */,
+				AA000000000000000000010B /* InstantDatasetEngine.swift in Sources */,
+				AA000000000000000000010C /* UltronLiveActivityAttributes.swift in Sources */,
+				AA000000000000000000010D /* LiveActivityManager.swift in Sources */,
+				AA000000000000000000010E /* BackdropStorage.swift in Sources */,
+				AA000000000000000000010F /* CameraARBackdropView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
