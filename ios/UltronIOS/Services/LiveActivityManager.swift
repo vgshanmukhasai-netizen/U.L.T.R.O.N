@@ -9,7 +9,9 @@ final class LiveActivityManager {
         routeLabel: String,
         pcOnline: Bool,
         batteryPercent: Int,
-        unreadEmails: Int
+        unreadEmails: Int,
+        missionTitle: String = "",
+        missionProgress: Int = 0
     ) {
         if #available(iOS 16.2, *) {
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
@@ -19,7 +21,9 @@ final class LiveActivityManager {
                 routeLabel: routeLabel,
                 pcOnline: pcOnline,
                 batteryPercent: batteryPercent,
-                unreadEmails: unreadEmails
+                unreadEmails: unreadEmails,
+                missionTitle: missionTitle,
+                missionProgress: missionProgress
             )
             let content = ActivityContent(state: state, staleDate: nil)
 

@@ -467,16 +467,37 @@ struct AssistSheetView: View {
                 }
                 Spacer()
                 Button {
-                    appState.toggleVoiceCapture()
+                    appState.toggleLiveVoiceMode()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: appState.voice.liveVoiceActive ? "phone.connection.fill" : "waveform.circle")
+                        Text(appState.voice.liveVoiceActive ? "LIVE CALL" : "Live")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(appState.voice.liveVoiceActive ? UltronTheme.crimson : UltronTheme.panelDark))
+                    .overlay(Capsule().stroke(UltronTheme.glassBorder, lineWidth: 1))
+                    .foregroundColor(appState.voice.liveVoiceActive ? .white : UltronTheme.goldBright)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    if appState.phase == .speaking {
+                        appState.interruptAndListen()
+                    } else {
+                        appState.toggleVoiceCapture()
+                    }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: appState.voice.isListening ? "waveform" : "mic.fill")
-                        Text(appState.voice.isListening ? "Listening" : "Speak")
+                        Image(systemName: appState.phase == .speaking ? "hand.raised.fill" : (appState.voice.isListening ? "waveform" : "mic.fill"))
+                        Text(appState.phase == .speaking ? "Interrupt" : (appState.voice.isListening ? "Listening" : "Speak"))
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Capsule().fill(appState.voice.isListening ? UltronTheme.crimsonBright : UltronTheme.gold))
+                    .background(Capsule().fill(appState.voice.isListening || appState.phase == .speaking ? UltronTheme.crimsonBright : UltronTheme.gold))
                     .foregroundColor(.black)
                     .contentShape(Capsule())
                 }
@@ -659,6 +680,7 @@ struct UltronSettingsView: View {
     @State private var verifyingGemini: Bool = false
     @State private var initialGeminiKey: String = ""
     @State private var initialPcUrl: String = ""
+    @State private var initialPcRemoteUrl: String = ""
 
     var body: some View {
         NavigationStack {
@@ -703,8 +725,12 @@ struct UltronSettingsView: View {
                     TextField("Operator Name", text: $appState.settings.operatorName)
                 }
 
-                Section("Windows PC ULTRON Link (Wi-Fi)") {
-                    TextField("PC URL (e.g. http://192.168.1.24:8765)", text: $appState.settings.pcBaseUrl)
+                Section("Windows PC ULTRON Link (Wi-Fi + Anywhere on 5G)") {
+                    TextField("PC LAN URL (e.g. http://192.168.1.24:8765)", text: $appState.settings.pcBaseUrl)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("5G Secure Tunnel URL (Tailscale / Cloudflare HTTPS)", text: $appState.settings.pcRemoteUrl)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -714,11 +740,24 @@ struct UltronSettingsView: View {
                     Button("Test PC Connection") {
                         Task {
                             await appState.refreshStatus(force: true)
+                            await appState.connectDirectLinkAndLiveLocation()
                             statusBanner = appState.pcOnline
-                                ? "Connected to PC ULTRON (\(appState.activeModel))."
+                                ? "Connected to PC ULTRON (\(appState.activeModel)) · \(appState.directLink.directStatusLabel)."
                                 : "Could not reach PC URL — check LAN IP & token."
                         }
                     }
+                    Button {
+                        Task {
+                            statusBanner = await appState.autoDiscoverAndConnectDirect()
+                        }
+                    } label: {
+                        Label("Auto-Discover PC (Instant Direct P2P)", systemImage: "antenna.radiowaves.left.and.right")
+                    }
+                    Toggle("Auto Direct P2P Link (Zero-Reload)", isOn: $appState.settings.autoDirectLink)
+                    Toggle("Volume Button Instant Voicemail Greeting", isOn: $appState.settings.volumeButtonVoicemailTrigger)
+                        .onChange(of: appState.settings.volumeButtonVoicemailTrigger) { _, _ in
+                            appState.updateVolumeTriggerPolicy()
+                        }
                     if !appState.pcOnline && appState.client.isPrivateLanUrl(appState.settings.pcBaseUrl) {
                         Text("Private Wi-Fi IP detected — only reachable on the same Wi-Fi as your PC. On 5G+, Gemini AI & Cloud Neural Voice work directly without PC.")
                             .font(.caption2)
@@ -773,6 +812,8 @@ struct UltronSettingsView: View {
                         .onChange(of: appState.settings.liveActivityEnabled) { _, _ in
                             appState.syncLiveActivity()
                         }
+                    Toggle("Require Face ID for PC Lock / Sleep", isOn: $appState.settings.requireFaceIdForSensitive)
+                    Toggle("CoreHaptics Neural Heartbeat", isOn: $appState.settings.hapticsEnabled)
                 }
 
                 Section("iPhone 15 Calls, WhatsApp & Auto-Start Setup") {
@@ -827,9 +868,10 @@ struct UltronSettingsView: View {
             .onAppear {
                 initialGeminiKey = appState.settings.geminiApiKey
                 initialPcUrl = appState.settings.pcBaseUrl
+                initialPcRemoteUrl = appState.settings.pcRemoteUrl
             }
             .onDisappear {
-                if appState.settings.geminiApiKey != initialGeminiKey || appState.settings.pcBaseUrl != initialPcUrl {
+                if appState.settings.geminiApiKey != initialGeminiKey || appState.settings.pcBaseUrl != initialPcUrl || appState.settings.pcRemoteUrl != initialPcRemoteUrl {
                     Task { await appState.refreshStatus(force: true) }
                 }
             }
@@ -862,13 +904,21 @@ struct DeviceTrackerSheetView: View {
                     // Distance + Status Header
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("IPHONE 15 <-> WINDOWS LAPTOP")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundColor(UltronTheme.goldBright)
+                            HStack(spacing: 6) {
+                                Text("IPHONE 15 <-> WINDOWS LAPTOP")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(UltronTheme.goldBright)
+                                Text(appState.directLink.isDirectConnected ? "LIVE P2P" : "STANDBY")
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(appState.directLink.isDirectConnected ? Color.green.opacity(0.24) : UltronTheme.panelDark))
+                                    .foregroundColor(appState.directLink.isDirectConnected ? .green : UltronTheme.crimsonBright)
+                            }
                             Text(appState.tracker.formattedDistanceText())
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundColor(UltronTheme.textPrimary)
-                            Text(appState.tracker.statusText)
+                            Text(appState.tracker.liveTrackingActive ? "\(appState.directLink.directStatusLabel) · Auto-Updating (0-Reload)" : appState.tracker.statusText)
                                 .font(.system(size: 11.5))
                                 .foregroundColor(UltronTheme.textSecondary)
                         }
@@ -987,10 +1037,8 @@ struct DeviceTrackerSheetView: View {
 
                         Button {
                             Task {
-                                let ok = await appState.client.lockLaptop(settings: appState.settings)
-                                actionNotice = ok
-                                    ? "Windows laptop screen locked remotely."
-                                    : "Could not lock Windows laptop — check PC connection."
+                                let (_, msg) = await appState.lockLaptopSecurely()
+                                actionNotice = msg
                             }
                         } label: {
                             Label("Lock My Windows Laptop", systemImage: "lock.fill")
@@ -1097,7 +1145,7 @@ struct CommsActivitySheetView: View {
                                 .foregroundColor(UltronTheme.crimsonBright)
                         }
 
-                        Text("ULTRON never answers calls on its own. When you command it, ULTRON speaks that \(appState.settings.operatorName) is busy, asks the caller to leave a message, and saves their reply.")
+                        Text("ULTRON never answers calls on its own. Click Speak Busy & Record — or press the iPhone Volume button while ULTRON is open for instant voicemail-style screening — and caller notes are saved straight to your PC Database.")
                             .font(.caption)
                             .foregroundColor(UltronTheme.textSecondary)
 
@@ -1177,8 +1225,9 @@ struct CommsActivitySheetView: View {
                     HStack {
                         Picker("Filter", selection: $filterKind) {
                             Text("All (\(appState.comms.entries.count))").tag("all")
+                            Text("Voicemails (\(appState.comms.voicemailCount))").tag("voicemail")
                             Text("WhatsApp").tag("whatsapp")
-                            Text("Call Logs").tag("call")
+                            Text("Calls").tag("call")
                         }
                         .pickerStyle(.segmented)
 
@@ -1217,13 +1266,13 @@ struct CommsActivitySheetView: View {
                             ForEach(filteredEntries) { entry in
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
-                                        Image(systemName: entry.kind == "whatsapp" ? "message.circle.fill" : "phone.fill")
+                                        Image(systemName: entry.kind == "whatsapp" ? "message.circle.fill" : (entry.kind == "voicemail" ? "recordingtape" : "phone.fill"))
                                             .foregroundColor(entry.kind == "whatsapp" ? UltronTheme.goldBright : UltronTheme.crimsonBright)
                                         Text(entry.title)
                                             .font(.system(size: 13.5, weight: .bold))
                                             .foregroundColor(UltronTheme.textPrimary)
                                         Spacer()
-                                        Text(entry.kind == "whatsapp" ? "WHATSAPP" : entry.status.uppercased())
+                                        Text(entry.kind == "whatsapp" ? "WHATSAPP" : (entry.kind == "voicemail" ? "VOICEMAIL DB" : entry.status.uppercased()))
                                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                                             .foregroundColor(UltronTheme.gold)
                                     }

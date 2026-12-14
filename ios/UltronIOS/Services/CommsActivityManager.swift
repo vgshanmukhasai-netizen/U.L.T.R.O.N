@@ -7,6 +7,7 @@ final class CommsActivityManager: ObservableObject {
     @Published var unreadWhatsapp: Int = 0
     @Published var missedCalls: Int = 0
     @Published var screenedCalls: Int = 0
+    @Published var voicemailCount: Int = 0
     @Published var isSyncing: Bool = false
 
     private let cacheKey = "ultron_comms_activity_v1"
@@ -36,6 +37,32 @@ final class CommsActivityManager: ObservableObject {
         unreadWhatsapp = entries.filter { $0.kind == "whatsapp" && !$0.read }.count
         missedCalls = entries.filter { $0.kind == "call" && $0.status == "missed" && !$0.read }.count
         screenedCalls = entries.filter { $0.kind == "call" && ($0.status == "screened" || $0.status == "busy_replied") }.count
+        voicemailCount = entries.filter { $0.kind == "voicemail" }.count
+    }
+
+    func addVoicemailNote(
+        caller: String,
+        phone: String = "",
+        note: String,
+        source: String = "iphone_voicemail"
+    ) {
+        let cleanTitle = caller.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPhone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entry = CommsActivityEntry(
+            id: "vm_\(UUID().uuidString.prefix(8).lowercased())",
+            kind: "voicemail",
+            title: cleanTitle.isEmpty ? (cleanPhone.isEmpty ? "Caller" : cleanPhone) : cleanTitle,
+            phone: cleanPhone,
+            body: cleanNote,
+            direction: "incoming",
+            status: "voicemail_note",
+            source: source,
+            read: false,
+            timestamp: Self.isoFormatter.string(from: Date())
+        )
+        entries.insert(entry, at: 0)
+        saveCache()
     }
 
     func buildBusyGreeting(caller: String = "", operatorName: String = "Shannu") -> String {

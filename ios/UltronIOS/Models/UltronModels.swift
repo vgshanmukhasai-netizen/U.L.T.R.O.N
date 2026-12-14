@@ -144,6 +144,8 @@ enum UltronFeatureModule: String, CaseIterable, Identifiable {
     case monitor = "Monitor"
     case tracker = "Tracker"
     case comms = "Calls/WA"
+    case continuity = "Continuity"
+    case desk = "Desk HUD"
 
     var id: String { rawValue }
 
@@ -162,6 +164,8 @@ enum UltronFeatureModule: String, CaseIterable, Identifiable {
         case .monitor: return "waveform.path.ecg"
         case .tracker: return "location.viewfinder"
         case .comms: return "phone.bubble.left.fill"
+        case .continuity: return "antenna.radiowaves.left.and.right"
+        case .desk: return "dock.rectangle"
         }
     }
 }
@@ -276,8 +280,52 @@ struct RemoteSystemSnapshot: Equatable {
     var hostname: String = ""
 }
 
+struct RemoteMissionItem: Codable, Identifiable, Equatable {
+    let id: String
+    let goal: String
+    let preset: String
+    var status: String
+    var currentStep: Int
+    var totalSteps: Int
+    var progressPercent: Int
+    var currentStepLabel: String
+    var resultSummary: String
+}
+
+struct SharedClipboardItem: Codable, Identifiable, Equatable {
+    let id: String
+    let text: String
+    let source: String
+    let kind: String
+    let title: String
+    let timestamp: String
+}
+
+struct UltronProtocolItem: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let shortLabel: String
+    let personalityId: String
+    let tagline: String
+
+    static let defaults: [UltronProtocolItem] = [
+        UltronProtocolItem(id: "deep_work", name: "Deep Work Protocol", shortLabel: "DEEP WORK", personalityId: "architect", tagline: "IDE armed, focus audio ready, distractions muted."),
+        UltronProtocolItem(id: "exam_study", name: "Exam & Study Protocol", shortLabel: "STUDY LAB", personalityId: "sentinel", tagline: "Flashcards, R&D formulas & verbal quiz mode active."),
+        UltronProtocolItem(id: "overdrive", name: "Combat Overdrive Protocol", shortLabel: "OVERDRIVE", personalityId: "overdrive", tagline: "Maximum execution tempo across PC & iPhone 15."),
+        UltronProtocolItem(id: "night_standby", name: "Night StandBy Protocol", shortLabel: "NIGHT DOCK", personalityId: "sovereign", tagline: "Pure #000000 OLED desk clock & overnight guard."),
+    ]
+}
+
+struct FlashcardItem: Codable, Identifiable, Equatable {
+    let id: String
+    let question: String
+    let answer: String
+    let topic: String
+}
+
 final class UltronSettingsStore: ObservableObject {
     @AppStorage("ultron_pc_base_url") var pcBaseUrl: String = ""
+    @AppStorage("ultron_pc_remote_url") var pcRemoteUrl: String = ""
     @AppStorage("ultron_pc_token") var pcToken: String = ""
     @AppStorage("ultron_gemini_api_key") var geminiApiKey: String = ""
     @AppStorage("ultron_gemini_model") var geminiModel: String = "gemini-2.5-flash"
@@ -291,4 +339,10 @@ final class UltronSettingsStore: ObservableObject {
     @AppStorage("ultron_use_gemini_neural_voice") var useGeminiNeuralVoice: Bool = true
     @AppStorage("ultron_gemini_voice_name") var geminiVoiceName: String = "Charon"
     @AppStorage("ultron_live_activity_enabled") var liveActivityEnabled: Bool = false
+    @AppStorage("ultron_require_faceid_sensitive") var requireFaceIdForSensitive: Bool = true
+    @AppStorage("ultron_haptics_enabled") var hapticsEnabled: Bool = true
+    @AppStorage("ultron_live_voice_mode") var liveVoiceMode: Bool = false
+    @AppStorage("ultron_active_protocol_id") var activeProtocolId: String = "sovereign_default"
+    @AppStorage("ultron_volume_voicemail_trigger") var volumeButtonVoicemailTrigger: Bool = true
+    @AppStorage("ultron_auto_direct_link") var autoDirectLink: Bool = true
 }

@@ -25,6 +25,11 @@
 		AA0000000000000000000110 /* WallpaperGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000211 /* WallpaperGenerator.swift */; };
 		AA0000000000000000000111 /* UltronFeatureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000212 /* UltronFeatureStore.swift */; };
 		AA0000000000000000000112 /* UltronCommandCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000213 /* UltronCommandCenterView.swift */; };
+		AA0000000000000000000113 /* BiometricGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000214 /* BiometricGuard.swift */; };
+		AA0000000000000000000114 /* NeuralHapticsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000215 /* NeuralHapticsEngine.swift */; };
+		AA0000000000000000000115 /* DeskConsoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000216 /* DeskConsoleView.swift */; };
+		AA0000000000000000000116 /* DirectLinkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000217 /* DirectLinkManager.swift */; };
+		AA0000000000000000000117 /* HardwareButtonTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000218 /* HardwareButtonTrigger.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -48,6 +53,11 @@
 		AA0000000000000000000211 /* WallpaperGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperGenerator.swift; sourceTree = "<group>"; };
 		AA0000000000000000000212 /* UltronFeatureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronFeatureStore.swift; sourceTree = "<group>"; };
 		AA0000000000000000000213 /* UltronCommandCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronCommandCenterView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000214 /* BiometricGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricGuard.swift; sourceTree = "<group>"; };
+		AA0000000000000000000215 /* NeuralHapticsEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeuralHapticsEngine.swift; sourceTree = "<group>"; };
+		AA0000000000000000000216 /* DeskConsoleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskConsoleView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000217 /* DirectLinkManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectLinkManager.swift; sourceTree = "<group>"; };
+		AA0000000000000000000218 /* HardwareButtonTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardwareButtonTrigger.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -113,6 +123,10 @@
 				AA0000000000000000000210 /* CommsActivityManager.swift */,
 				AA0000000000000000000211 /* WallpaperGenerator.swift */,
 				AA0000000000000000000212 /* UltronFeatureStore.swift */,
+				AA0000000000000000000214 /* BiometricGuard.swift */,
+				AA0000000000000000000215 /* NeuralHapticsEngine.swift */,
+				AA0000000000000000000217 /* DirectLinkManager.swift */,
+				AA0000000000000000000218 /* HardwareButtonTrigger.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -123,6 +137,7 @@
 				AA0000000000000000000207 /* UltronCoreDialView.swift */,
 				AA0000000000000000000208 /* MainHUDView.swift */,
 				AA0000000000000000000213 /* UltronCommandCenterView.swift */,
+				AA0000000000000000000216 /* DeskConsoleView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -237,6 +252,11 @@
 				AA0000000000000000000110 /* WallpaperGenerator.swift in Sources */,
 				AA0000000000000000000111 /* UltronFeatureStore.swift in Sources */,
 				AA0000000000000000000112 /* UltronCommandCenterView.swift in Sources */,
+				AA0000000000000000000113 /* BiometricGuard.swift in Sources */,
+				AA0000000000000000000114 /* NeuralHapticsEngine.swift in Sources */,
+				AA0000000000000000000115 /* DeskConsoleView.swift in Sources */,
+				AA0000000000000000000116 /* DirectLinkManager.swift in Sources */,
+				AA0000000000000000000117 /* HardwareButtonTrigger.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -13,11 +13,17 @@ final class UltronFeatureStore: ObservableObject {
     @Published var arxivPapers: [ArxivPaperItem] = []
     @Published var pcTelemetry: RemoteSystemSnapshot?
     @Published var auditReportText: String = ""
+    @Published var activeProtocolName: String = "ULTRON Prime Standard"
+    @Published var activeMission: RemoteMissionItem?
+    @Published var missions: [RemoteMissionItem] = []
+    @Published var clipboardItems: [SharedClipboardItem] = []
+    @Published var flashcards: [FlashcardItem] = []
 
     private let factsKey = "ultron_ios_memory_facts_v1"
     private let lessonsKey = "ultron_ios_tutor_lessons_v1"
     private let skillsKey = "ultron_ios_tutor_skills_v1"
     private let tasksKey = "ultron_ios_tasks_v1"
+    private let flashcardsKey = "ultron_ios_flashcards_v1"
     private static let isoFormatter = ISO8601DateFormatter()
 
     init() {
@@ -29,6 +35,15 @@ final class UltronFeatureStore: ObservableObject {
                 TutorSkillItem(id: "skill-focus-reset", name: "Focus Reset", description: "Clears distractions and prepares deep work.", commandPrompt: "Help me reset my focus right now", runCount: 0),
             ]
             saveSkills()
+        }
+        if flashcards.isEmpty {
+            flashcards = [
+                FlashcardItem(id: "fc_1", question: "Ohm's Law & Electrical Power", answer: "V = I * R, and Power P = V * I = I^2 * R.", topic: "Circuits"),
+                FlashcardItem(id: "fc_2", question: "RC Low-Pass Cutoff Frequency", answer: "f_c = 1 / (2 * pi * R * C)", topic: "Signals"),
+                FlashcardItem(id: "fc_3", question: "Self-Attention Scaled Dot Product", answer: "Attention(Q,K,V) = softmax((Q K^T) / sqrt(d_k)) V", topic: "AI / ML"),
+                FlashcardItem(id: "fc_4", question: "Time Complexity of Binary Search", answer: "O(log n) time, O(1) iterative space.", topic: "Algorithms"),
+            ]
+            saveFlashcards()
         }
     }
 
@@ -48,6 +63,10 @@ final class UltronFeatureStore: ObservableObject {
         if let d = UserDefaults.standard.data(forKey: tasksKey),
            let items = try? dec.decode([UltronTaskItem].self, from: d) {
             tasks = items
+        }
+        if let d = UserDefaults.standard.data(forKey: flashcardsKey),
+           let items = try? dec.decode([FlashcardItem].self, from: d) {
+            flashcards = items
         }
     }
 
@@ -71,6 +90,37 @@ final class UltronFeatureStore: ObservableObject {
         if let d = try? JSONEncoder().encode(Array(tasks.prefix(50))) {
             UserDefaults.standard.set(d, forKey: tasksKey)
         }
+    }
+
+    private func saveFlashcards() {
+        if let d = try? JSONEncoder().encode(Array(flashcards.prefix(60))) {
+            UserDefaults.standard.set(d, forKey: flashcardsKey)
+        }
+    }
+
+    func addFlashcard(question: String, answer: String, topic: String = "Study") {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        let a = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !a.isEmpty else { return }
+        let card = FlashcardItem(
+            id: "fc_\(UUID().uuidString.prefix(8).lowercased())",
+            question: q,
+            answer: a,
+            topic: topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Study" : topic
+        )
+        flashcards.insert(card, at: 0)
+        saveFlashcards()
+    }
+
+    func removeFlashcard(_ id: String) {
+        flashcards.removeAll { $0.id == id }
+        saveFlashcards()
+    }
+
+    func applyProtocolLocally(_ protocolId: String) -> UltronProtocolItem {
+        let matched = UltronProtocolItem.defaults.first(where: { $0.id == protocolId }) ?? UltronProtocolItem.defaults[0]
+        activeProtocolName = matched.name
+        return matched
     }
 
     func addMemoryFact(_ fact: String) {

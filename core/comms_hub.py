@@ -37,6 +37,7 @@ class CommsHub:
         self._lock = threading.RLock()
         self._whatsapp: list[dict[str, Any]] = []
         self._calls: list[dict[str, Any]] = []
+        self._voicemails: list[dict[str, Any]] = []
         self._load()
 
     def _load(self) -> None:
@@ -49,6 +50,8 @@ class CommsHub:
                     self._whatsapp = raw["whatsapp_messages"][:150]
                 if isinstance(raw.get("call_logs"), list):
                     self._calls = raw["call_logs"][:150]
+                if isinstance(raw.get("voicemail_notes"), list):
+                    self._voicemails = raw["voicemail_notes"][:150]
         except Exception as exc:
             _log.warning("Failed to load comms_hub storage: %s", exc)
 
@@ -57,6 +60,7 @@ class CommsHub:
             payload = {
                 "whatsapp_messages": self._whatsapp[:150],
                 "call_logs": self._calls[:150],
+                "voicemail_notes": self._voicemails[:150],
                 "updated_at": _utc_now_iso(),
             }
             self._storage_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -121,36 +125,77 @@ class CommsHub:
             self._save()
             return dict(entry)
 
+    def save_voicemail_note(
+        self,
+        caller: str,
+        phone: str = "",
+        note: str = "",
+        duration_seconds: int = 0,
+        source: str = "iphone_voicemail",
+    ) -> dict[str, Any]:
+        with self._lock:
+            clean_note = (note or "").strip()[:1000]
+            entry = {
+                "id": f"vm_{uuid.uuid4().hex[:8]}",
+                "kind": "voicemail",
+                "title": (caller or phone or "Caller").strip()[:80],
+                "caller": (caller or phone or "Caller").strip()[:80],
+                "phone": _digits_or_clean(phone),
+                "body": clean_note,
+                "direction": "incoming",
+                "status": "voicemail_note",
+                "duration_seconds": max(0, int(duration_seconds or 0)),
+                "source": (source or "iphone_voicemail").strip()[:32],
+                "read": False,
+                "timestamp": _utc_now_iso(),
+            }
+            self._voicemails.insert(0, entry)
+            self._voicemails = self._voicemails[:150]
+            self._save()
+            return dict(entry)
+
+    def list_voicemail_notes(self, limit: int = 50) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(150, int(limit)))
+        with self._lock:
+            return [dict(x) for x in self._voicemails[:safe_limit]]
+
     def get_activity(self, kind: str | None = None, limit: int = 40) -> dict[str, Any]:
         with self._lock:
             lim = max(1, min(150, int(limit)))
             target_kind = (kind or "").strip().lower()
             wa_list = [dict(x) for x in self._whatsapp]
             call_list = [dict(x) for x in self._calls]
+            vm_list = [dict(x) for x in self._voicemails]
 
             if target_kind == "whatsapp":
                 merged = wa_list
             elif target_kind == "call":
                 merged = call_list
+            elif target_kind == "voicemail":
+                merged = vm_list
             else:
-                merged = wa_list + call_list
+                merged = wa_list + call_list + vm_list
                 merged.sort(key=lambda item: str(item.get("timestamp") or ""), reverse=True)
 
             unread_wa = sum(1 for x in wa_list if not x.get("read"))
             missed_calls = sum(1 for x in call_list if x.get("status") == "missed" and not x.get("read"))
             screened_calls = sum(1 for x in call_list if x.get("status") in {"screened", "busy_replied"})
+            unread_vm = sum(1 for x in vm_list if not x.get("read"))
 
             return {
                 "activities": merged[:lim],
                 "whatsapp_messages": wa_list[:lim],
                 "call_logs": call_list[:lim],
+                "voicemail_notes": vm_list[:lim],
                 "summary": {
                     "unread_whatsapp": unread_wa,
                     "missed_calls": missed_calls,
                     "screened_calls": screened_calls,
                     "total_whatsapp": len(wa_list),
                     "total_calls": len(call_list),
-                    "total_unread": unread_wa + missed_calls,
+                    "voicemail_count": len(vm_list),
+                    "unread_voicemails": unread_vm,
+                    "total_unread": unread_wa + missed_calls + unread_vm,
                 },
                 "updated_at": _utc_now_iso(),
             }
@@ -161,13 +206,16 @@ class CommsHub:
             unread_wa = sum(1 for x in self._whatsapp if not x.get("read"))
             missed_calls = sum(1 for x in self._calls if x.get("status") == "missed" and not x.get("read"))
             screened_calls = sum(1 for x in self._calls if x.get("status") in {"screened", "busy_replied"})
+            unread_vm = sum(1 for x in self._voicemails if not x.get("read"))
             return {
                 "unread_whatsapp": unread_wa,
                 "missed_calls": missed_calls,
                 "screened_calls": screened_calls,
                 "total_whatsapp": len(self._whatsapp),
                 "total_calls": len(self._calls),
-                "total_unread": unread_wa + missed_calls,
+                "voicemail_count": len(self._voicemails),
+                "unread_voicemails": unread_vm,
+                "total_unread": unread_wa + missed_calls + unread_vm,
             }
 
     def mark_read(self, kind: str | None = None) -> dict[str, Any]:
@@ -178,6 +226,9 @@ class CommsHub:
                     item["read"] = True
             if not target or target == "call":
                 for item in self._calls:
+                    item["read"] = True
+            if not target or target == "voicemail":
+                for item in self._voicemails:
                     item["read"] = True
             self._save()
             return self.get_activity(kind=kind)
@@ -192,6 +243,11 @@ class CommsHub:
             before_calls = len(self._calls)
             self._calls = [x for x in self._calls if x.get("id") != entry_id]
             if len(self._calls) < before_calls:
+                self._save()
+                return True
+            before_vm = len(self._voicemails)
+            self._voicemails = [x for x in self._voicemails if x.get("id") != entry_id]
+            if len(self._voicemails) < before_vm:
                 self._save()
                 return True
             return False
@@ -290,4 +346,14 @@ class CommsHub:
             kind_lbl = "WhatsApp" if item["kind"] == "whatsapp" else f"Call ({item.get('status', 'logged')})"
             body = f": {item['body'][:90]}" if item.get("body") else ""
             lines.append(f"• {kind_lbl} — {item['title']}{body}")
+        return "\n".join(lines)
+
+    def format_voicemail_summary(self, limit: int = 6) -> str:
+        notes = self.list_voicemail_notes(limit=limit)
+        if not notes:
+            return "No caller voicemail notes stored in the database yet, Shannu."
+        lines = [f"Caller Voicemail Notes in Database ({len(notes)}):"]
+        for item in notes:
+            phone = f" ({item['phone']})" if item.get("phone") else ""
+            lines.append(f"• {item['title']}{phone}: {item.get('body') or '(no transcript)'}")
         return "\n".join(lines)

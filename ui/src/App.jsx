@@ -21,6 +21,7 @@ import NeuralSchemaPage from './pages/NeuralSchemaPage.jsx';
 import TutorPage from './pages/TutorPage.jsx';
 import DeviceTrackerPage from './pages/DeviceTrackerPage.jsx';
 import CommsActivityPage from './pages/CommsActivityPage.jsx';
+import ContinuityHubPage from './pages/ContinuityHubPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
 import AgentsPage from './pages/AgentsPage.jsx';
 import MemoryPage from './pages/MemoryPage.jsx';
@@ -76,6 +77,7 @@ export default function App() {
   const [holoCommand, setHoloCommand] = useState(null);
   const [deviceRegistry, setDeviceRegistry] = useState(null);
   const [commsActivity, setCommsActivity] = useState(null);
+  const [continuitySnapshot, setContinuitySnapshot] = useState(null);
 
   const wsRef = useRef(null);
   const morphTimerRef = useRef(null);
@@ -207,6 +209,26 @@ export default function App() {
             setDeviceRegistry(payload.registry);
           } else if (payload.type === 'comms_update' && payload.activity) {
             setCommsActivity(payload.activity);
+          } else if (payload.type === 'mission_update' && payload.mission) {
+            setContinuitySnapshot((prev) => {
+              const prevMissions = Array.isArray(prev?.missions) ? prev.missions : [];
+              const filtered = prevMissions.filter((m) => m.id !== payload.mission.id);
+              return {
+                ...(prev || {}),
+                active_mission: payload.mission,
+                missions: [payload.mission, ...filtered].slice(0, 12),
+              };
+            });
+          } else if (payload.type === 'protocol_update' && payload.protocol) {
+            setContinuitySnapshot((prev) => ({
+              ...(prev || {}),
+              active_protocol: payload.protocol,
+            }));
+          } else if (payload.type === 'clipboard_update' && payload.latest) {
+            setContinuitySnapshot((prev) => ({
+              ...(prev || {}),
+              clipboard_latest: payload.latest,
+            }));
           } else if (payload.type === 'power_state') {
             setSleeping(Boolean(payload.sleeping));
           } else if (payload.type === 'activity' && payload.activity) {
@@ -504,6 +526,13 @@ export default function App() {
                   backendLive={backendLive}
                   commsActivity={commsActivity}
                   onActivityUpdate={setCommsActivity}
+                />
+              )}
+              {activePage === 'continuity' && (
+                <ContinuityHubPage
+                  backendLive={backendLive}
+                  continuitySnapshot={continuitySnapshot}
+                  onSnapshotUpdate={setContinuitySnapshot}
                 />
               )}
               {activePage === 'history' && (

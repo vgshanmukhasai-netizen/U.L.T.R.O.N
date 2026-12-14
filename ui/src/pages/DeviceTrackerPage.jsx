@@ -42,6 +42,7 @@ function buildOsmEmbedUrl(lat, lon) {
 export default function DeviceTrackerPage({ backendLive, deviceRegistry, onRegistryUpdate }) {
   const [registry, setRegistry] = useState(deviceRegistry || null);
   const [selectedId, setSelectedId] = useState('primary_mobile');
+  const [directInfo, setDirectInfo] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -55,8 +56,12 @@ export default function DeviceTrackerPage({ backendLive, deviceRegistry, onRegis
     if (!backendLive) return;
     setBusy(true);
     try {
-      const res = await apiGet(`/api/devices/registry${refreshLaptop ? '?refresh=true' : ''}`);
+      const [res, dir] = await Promise.all([
+        apiGet(`/api/devices/registry${refreshLaptop ? '?refresh=true' : ''}`),
+        apiGet('/api/direct/info').catch(() => null),
+      ]);
       setRegistry(res);
+      if (dir) setDirectInfo(dir);
       if (onRegistryUpdate) onRegistryUpdate(res);
     } catch (err) {
       setNotice(err.message);
@@ -167,6 +172,10 @@ export default function DeviceTrackerPage({ backendLive, deviceRegistry, onRegis
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span className="pill-badge mono" style={{ padding: '6px 10px', fontSize: 11, color: '#7DF9AA' }}>
+            <Wifi size={12} style={{ marginRight: 5 }} />
+            DIRECT LINK {directInfo?.connected_peers > 0 ? `LIVE (${directInfo.connected_peers})` : 'READY · 0-RELOAD'}
+          </span>
           <span className="pill-badge mono" style={{ padding: '6px 10px', fontSize: 11, color: '#FFA62B' }}>
             <Compass size={12} style={{ marginRight: 5 }} />
             {formatDistance(distanceMeters)}
@@ -182,6 +191,40 @@ export default function DeviceTrackerPage({ backendLive, deviceRegistry, onRegis
           </button>
         </div>
       </div>
+
+      {(mobile || laptop) && (
+        <div
+          className="glass-panel"
+          style={{
+            padding: '10px 14px',
+            borderRadius: 12,
+            borderColor: 'rgba(125, 249, 170, 0.25)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            fontSize: 12,
+          }}
+        >
+          <div style={{ color: '#F6E8D0' }}>
+            <strong style={{ color: '#FFCA64' }}>Lost-Device Always-On Pin:</strong>{' '}
+            {mobile
+              ? `${mobile.name} last seen at ${mobile.address || 'GPS Locked'} (${formatLastSeen(mobile.last_seen)}, ${mobile.battery_percent ?? '?'}%)`
+              : `${laptop?.name || 'Windows Laptop'} active at ${laptop?.address || 'Local'}`}
+          </div>
+          {mobile?.lat && mobile?.lon && (
+            <a
+              href={`https://maps.google.com/?q=${mobile.lat},${mobile.lon}`}
+              target="_blank"
+              rel="noreferrer"
+              style={{ color: '#FFA62B', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              Open Last Pin <ExternalLink size={12} />
+            </a>
+          )}
+        </div>
+      )}
 
       {notice && (
         <div

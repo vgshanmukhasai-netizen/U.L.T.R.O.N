@@ -9,15 +9,31 @@
       "accuracy_m": 2500.0,
       "address": "Hyderabad, Telangana, India",
       "location_source": "IP Geolocation",
-      "battery_percent": 21,
+      "battery_percent": 57,
       "is_charging": true,
-      "cpu_percent": 17.3,
-      "ram_percent": 83.3,
+      "cpu_percent": 16.2,
+      "ram_percent": 84.6,
       "local_ip": "192.168.0.136",
       "network_name": "pavan-5G",
       "active_window": "ULTRON OS \u2014 Shannu Command Center",
       "status": "online",
-      "last_seen": "2026-12-14T15:53:00.973819+00:00"
+      "last_seen": "2026-12-14T16:53:34.180311+00:00"
+    },
+    "iphone-15-9186c5": {
+      "device_id": "iphone-15-9186c5",
+      "name": "iPhone",
+      "platform": "ios",
+      "lat": 17.41814709964374,
+      "lon": 78.48451805144317,
+      "accuracy_m": 14.695014,
+      "address": "1-2-607/1, Lower Tank Bund, Lower Tank Bund, Hyderabad",
+      "location_source": "CoreLocation GPS",
+      "battery_percent": 45,
+      "is_charging": false,
+      "network_name": "Wi-Fi / Cellular",
+      "local_ip": "192.168.0.119",
+      "status": "online",
+      "last_seen": "2026-12-14T16:53:33.901219+00:00"
     }
   },
   "trails": {
@@ -27,7 +43,16 @@
         "lon": 78.4563624,
         "address": "Hyderabad, Telangana, India",
         "source": "IP Geolocation",
-        "timestamp": "2026-12-14T15:53:00.973855+00:00"
+        "timestamp": "2026-12-14T16:53:34.180394+00:00"
+      }
+    ],
+    "iphone-15-9186c5": [
+      {
+        "lat": 17.418147177882815,
+        "lon": 78.4845179922997,
+        "address": "1-2-607/1, Lower Tank Bund, Lower Tank Bund, Hyderabad",
+        "source": "CoreLocation GPS",
+        "timestamp": "2026-12-14T16:53:33.901250+00:00"
       }
     ]
   },
@@ -47,7 +72,352 @@
       "message": "ULTRON locator ping to iPhone 15",
       "status": "pending",
       "created_at": "2026-12-14T15:52:58.193447+00:00"
+    },
+    {
+      "id": "2384990e48",
+      "target_device_id": "iphone-15-shannu",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone 15",
+      "status": "pending",
+      "created_at": "2026-12-14T16:38:45.426408+00:00"
+    },
+    {
+      "id": "98f027e411",
+      "target_device_id": "iphone-15-shannu",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone 15",
+      "status": "pending",
+      "created_at": "2026-12-14T16:38:51.815706+00:00"
+    },
+    {
+      "id": "57a6a02b5f",
+      "target_device_id": "iphone-15-shannu",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone 15",
+      "status": "pending",
+      "created_at": "2026-12-14T16:38:52.646674+00:00"
+    },
+    {
+      "id": "d9ce2b6a6b",
+      "target_device_id": "iphone-15-shannu",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone 15",
+      "status": "pending",
+      "created_at": "2026-12-14T16:38:52.842194+00:00"
+    },
+    {
+      "id": "d86854e8d0",
+      "target_device_id": "iphone-15-shannu",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone 15",
+      "status": "pending",
+      "created_at": "2026-12-14T16:38:53.045010+00:00"
+    },
+    {
+      "id": "40490063aa",
+      "target_device_id": "iphone-15-shannu",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone 15",
+      "status": "pending",
+      "created_at": "2026-12-14T16:39:11.255928+00:00"
+    },
+    {
+      "id": "67fe44ef8c",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:17.267185+00:00",
+      "acked_at": "2026-12-14T16:44:05.023701+00:00"
+    },
+    {
+      "id": "be44de9464",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:21.078992+00:00",
+      "acked_at": "2026-12-14T16:44:06.436054+00:00"
+    },
+    {
+      "id": "f1c9c11ea3",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:34.113771+00:00",
+      "acked_at": "2026-12-14T16:44:06.806100+00:00"
+    },
+    {
+      "id": "210ade3b03",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:37.805313+00:00",
+      "acked_at": "2026-12-14T16:44:06.942913+00:00"
+    },
+    {
+      "id": "82b3399522",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:38.003311+00:00",
+      "acked_at": "2026-12-14T16:44:07.079498+00:00"
+    },
+    {
+      "id": "8ac1c254f0",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:38.182274+00:00",
+      "acked_at": "2026-12-14T16:44:07.190403+00:00"
+    },
+    {
+      "id": "db20beb2cc",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:38.266447+00:00",
+      "acked_at": "2026-12-14T16:44:07.259600+00:00"
+    },
+    {
+      "id": "a74dda65ec",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:38.489254+00:00",
+      "acked_at": "2026-12-14T16:44:07.350481+00:00"
+    },
+    {
+      "id": "09832d79e4",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:38.692505+00:00",
+      "acked_at": "2026-12-14T16:44:07.486944+00:00"
+    },
+    {
+      "id": "25ea79a0e3",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:38.852694+00:00",
+      "acked_at": "2026-12-14T16:44:07.558164+00:00"
+    },
+    {
+      "id": "38129616b1",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:39.021273+00:00",
+      "acked_at": "2026-12-14T16:44:07.699892+00:00"
+    },
+    {
+      "id": "1862ae6dad",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:39.191333+00:00",
+      "acked_at": "2026-12-14T16:44:08.034141+00:00"
+    },
+    {
+      "id": "7b4d54279b",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:39.342982+00:00",
+      "acked_at": "2026-12-14T16:44:08.157507+00:00"
+    },
+    {
+      "id": "e958f8a90e",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:41.550866+00:00",
+      "acked_at": "2026-12-14T16:44:08.317117+00:00"
+    },
+    {
+      "id": "5d4fceacbb",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:41.712682+00:00",
+      "acked_at": "2026-12-14T16:44:08.410162+00:00"
+    },
+    {
+      "id": "5156563c7c",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:42.030555+00:00",
+      "acked_at": "2026-12-14T16:44:08.478723+00:00"
+    },
+    {
+      "id": "7c5c8fa46f",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:42.178477+00:00",
+      "acked_at": "2026-12-14T16:44:08.579160+00:00"
+    },
+    {
+      "id": "642764dbae",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:45.329732+00:00",
+      "acked_at": "2026-12-14T16:44:08.646546+00:00"
+    },
+    {
+      "id": "e85dcb63e1",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:45.526287+00:00",
+      "acked_at": "2026-12-14T16:44:08.716073+00:00"
+    },
+    {
+      "id": "51c12a43dc",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:45.682613+00:00",
+      "acked_at": "2026-12-14T16:44:08.777754+00:00"
+    },
+    {
+      "id": "e990834099",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:42:45.862251+00:00",
+      "acked_at": "2026-12-14T16:44:08.853040+00:00"
+    },
+    {
+      "id": "4ff319738d",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:44:13.006284+00:00",
+      "acked_at": "2026-12-14T16:44:19.990309+00:00"
+    },
+    {
+      "id": "61dc020e70",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:45:09.137480+00:00",
+      "acked_at": "2026-12-14T16:45:15.873208+00:00"
+    },
+    {
+      "id": "483b3ec461",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:45:13.484824+00:00",
+      "acked_at": "2026-12-14T16:45:16.262397+00:00"
+    },
+    {
+      "id": "69fbcecd84",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:45:19.951607+00:00",
+      "acked_at": "2026-12-14T16:45:24.506052+00:00"
+    },
+    {
+      "id": "68df862618",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:45:22.712948+00:00",
+      "acked_at": "2026-12-14T16:45:24.669910+00:00"
+    },
+    {
+      "id": "5da2aabf73",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:45:22.991496+00:00",
+      "acked_at": "2026-12-14T16:45:25.124764+00:00"
+    },
+    {
+      "id": "acaec6462d",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:45:23.557273+00:00",
+      "acked_at": "2026-12-14T16:45:25.195290+00:00"
+    },
+    {
+      "id": "22bbb80700",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:45:31.201978+00:00",
+      "acked_at": "2026-12-14T16:45:33.263002+00:00"
+    },
+    {
+      "id": "16fc8861d3",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:47:06.895256+00:00",
+      "acked_at": "2026-12-14T16:47:59.561679+00:00"
+    },
+    {
+      "id": "17465ba217",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:47:22.122596+00:00",
+      "acked_at": "2026-12-14T16:48:00.649687+00:00"
+    },
+    {
+      "id": "030668e7b3",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:47:22.296154+00:00",
+      "acked_at": "2026-12-14T16:48:00.718932+00:00"
+    },
+    {
+      "id": "4205549429",
+      "target_device_id": "iphone-15-9186c5",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone",
+      "status": "acked",
+      "created_at": "2026-12-14T16:47:54.250218+00:00",
+      "acked_at": "2026-12-14T16:48:00.785169+00:00"
     }
   ],
-  "updated_at": "2026-12-14T15:53:00.973862+00:00"
+  "updated_at": "2026-12-14T16:53:34.181548+00:00"
 }

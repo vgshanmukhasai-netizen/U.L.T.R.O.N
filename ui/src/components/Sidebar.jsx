@@ -19,6 +19,7 @@ import {
   Network,
   GraduationCap,
   Radar,
+  Radio,
   PhoneCall,
 } from 'lucide-react';
 
@@ -28,6 +29,7 @@ export const NAV_ITEMS = [
   { id: 'tutor', label: 'Tutor Studio', icon: GraduationCap },
   { id: 'tracker', label: 'Device Tracker', icon: Radar },
   { id: 'comms', label: 'Calls & WhatsApp', icon: PhoneCall },
+  { id: 'continuity', label: 'Continuity & Missions', icon: Radio },
   { id: 'new_chat', label: 'New Conversation', icon: MessageSquarePlus },
   { id: 'history', label: 'History', icon: History },
   { id: 'agents', label: 'AI Agents', icon: Bot },

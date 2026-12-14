@@ -11,6 +11,7 @@ private final class AudioTapThrottle: @unchecked Sendable {
 final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @Published var isListening: Bool = false
     @Published var isSpeaking: Bool = false
+    @Published var liveVoiceActive: Bool = false
     @Published var audioLevel: Double = 0.0
     @Published var transcript: String = ""
     @Published var activeVoiceSource: String = "READY"
@@ -306,6 +307,10 @@ final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesiz
         onSpeakFinish = onFinish
         isSpeaking = true
         synthesizer.speak(utterance)
+    }
+
+    func interruptSpeaking() {
+        stopSpeaking()
     }
 
     func stopSpeaking() {

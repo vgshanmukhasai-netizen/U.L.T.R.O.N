@@ -45,6 +45,49 @@ final class UltronClient {
         return withScheme.hasSuffix("/") ? String(withScheme.dropLast()) : withScheme
     }
 
+    private func candidateBaseUrls(settings: UltronSettingsStore) -> [String] {
+        var list: [String] = []
+        let lan = normalizedBaseUrl(settings.pcBaseUrl)
+        if !lan.isEmpty { list.append(lan) }
+        let remote = normalizedBaseUrl(settings.pcRemoteUrl)
+        if !remote.isEmpty && !list.contains(remote) { list.append(remote) }
+        return list
+    }
+
+    private func sendPcRequest(
+        path: String,
+        method: String = "GET",
+        settings: UltronSettingsStore,
+        body: [String: Any]? = nil
+    ) async -> (Data, HTTPURLResponse)? {
+        let bases = candidateBaseUrls(settings: settings)
+        guard !bases.isEmpty else { return nil }
+        let bodyData = body.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+
+        for base in bases {
+            guard let url = URL(string: "\(base)\(path)") else { continue }
+            var req = URLRequest(url: url)
+            req.httpMethod = method
+            if !settings.pcToken.isEmpty {
+                req.setValue(settings.pcToken, forHTTPHeaderField: "X-ULTRON-Token")
+            }
+            if let bodyData {
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = bodyData
+            }
+            let session = isPrivateLanUrl(base) ? lanSession : cloudSession
+            do {
+                let (data, resp) = try await session.data(for: req)
+                if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                    return (data, http)
+                }
+            } catch {
+                continue
+            }
+        }
+        return nil
+    }
+
     private func cleanApiKey(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
@@ -61,34 +104,13 @@ final class UltronClient {
     }
 
     func fetchStatus(settings: UltronSettingsStore) async -> UltronRemoteStatus {
-        let base = normalizedBaseUrl(settings.pcBaseUrl)
-        guard !base.isEmpty, let url = URL(string: "\(base)/api/status") else {
-            return UltronRemoteStatus(
-                pcOnline: false,
-                unreadEmails: 0,
-                upcomingEvents: 0,
-                activeModel: "INSTANT DATASET"
-            )
-        }
-
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        if !settings.pcToken.isEmpty {
-            req.setValue(settings.pcToken, forHTTPHeaderField: "X-ULTRON-Token")
-        }
-
-        do {
-            let (data, response) = try await lanSession.data(for: req)
-            if let http = response as? HTTPURLResponse, http.statusCode == 200,
-               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                let google = json["google"] as? [String: Any] ?? [:]
-                let unread = (google["unread_count"] as? Int) ?? 0
-                let events = (google["upcoming_events_count"] as? Int) ?? 0
-                let model = (json["active_model"] as? String) ?? "PC ULTRON"
-                return UltronRemoteStatus(pcOnline: true, unreadEmails: unread, upcomingEvents: events, activeModel: model)
-            }
-        } catch {
-            // Fall through
+        if let (data, _) = await sendPcRequest(path: "/api/status", settings: settings),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let google = json["google"] as? [String: Any] ?? [:]
+            let unread = (google["unread_count"] as? Int) ?? 0
+            let events = (google["upcoming_events_count"] as? Int) ?? 0
+            let model = (json["active_model"] as? String) ?? "PC ULTRON"
+            return UltronRemoteStatus(pcOnline: true, unreadEmails: unread, upcomingEvents: events, activeModel: model)
         }
 
         return UltronRemoteStatus(
@@ -418,50 +440,30 @@ final class UltronClient {
     }
 
     func ringLaptop(settings: UltronSettingsStore) async -> Bool {
-        let base = normalizedBaseUrl(settings.pcBaseUrl)
-        guard !base.isEmpty, let url = URL(string: "\(base)/api/devices/ring") else {
-            return false
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !settings.pcToken.isEmpty {
-            req.setValue(settings.pcToken, forHTTPHeaderField: "X-ULTRON-Token")
-        }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "target_device_id": "windows-laptop",
-            "message": "Locator ping from \(settings.operatorName)'s iPhone 15! Right here on your desk.",
-        ])
-        do {
-            let (_, response) = try await lanSession.data(for: req)
-            return (response as? HTTPURLResponse)?.statusCode == 200
-        } catch {
-            return false
-        }
+        let res = await sendPcRequest(
+            path: "/api/devices/ring",
+            method: "POST",
+            settings: settings,
+            body: [
+                "target_device_id": "windows-laptop",
+                "message": "Locator ping from \(settings.operatorName)'s iPhone 15! Right here on your desk.",
+            ]
+        )
+        return res != nil
     }
 
     func lockLaptop(settings: UltronSettingsStore) async -> Bool {
-        let base = normalizedBaseUrl(settings.pcBaseUrl)
-        guard !base.isEmpty, let url = URL(string: "\(base)/api/devices/command") else {
-            return false
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !settings.pcToken.isEmpty {
-            req.setValue(settings.pcToken, forHTTPHeaderField: "X-ULTRON-Token")
-        }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "target_device_id": "windows-laptop",
-            "action": "lock_laptop",
-            "message": "Remote lock from iPhone 15",
-        ])
-        do {
-            let (_, response) = try await lanSession.data(for: req)
-            return (response as? HTTPURLResponse)?.statusCode == 200
-        } catch {
-            return false
-        }
+        let res = await sendPcRequest(
+            path: "/api/devices/command",
+            method: "POST",
+            settings: settings,
+            body: [
+                "target_device_id": "windows-laptop",
+                "action": "lock_laptop",
+                "message": "Remote lock from iPhone 15",
+            ]
+        )
+        return res != nil
     }
 
     func ackDeviceCommand(commandId: String, settings: UltronSettingsStore) async {
@@ -593,31 +595,17 @@ final class UltronClient {
     }
 
     func sendViaPC(_ text: String, settings: UltronSettingsStore) async -> UltronMessage? {
-        let base = normalizedBaseUrl(settings.pcBaseUrl)
-        guard !base.isEmpty, let url = URL(string: "\(base)/api/chat") else {
-            return nil
-        }
-
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !settings.pcToken.isEmpty {
-            req.setValue(settings.pcToken, forHTTPHeaderField: "X-ULTRON-Token")
-        }
-        let body: [String: Any] = ["message": text, "source": "iphone"]
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-
-        do {
-            let (data, response) = try await lanSession.data(for: req)
-            if let http = response as? HTTPURLResponse, http.statusCode == 200,
-               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let assistant = json["assistant"] as? [String: Any],
-               let content = assistant["content"] as? String {
-                let badge = (assistant["badge"] as? String) ?? "PC ULTRON"
-                return UltronMessage(role: .assistant, content: content, badge: badge)
-            }
-        } catch {
-            return nil
+        if let (data, _) = await sendPcRequest(
+            path: "/api/chat",
+            method: "POST",
+            settings: settings,
+            body: ["message": text, "source": "iphone"]
+        ),
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let assistant = json["assistant"] as? [String: Any],
+        let content = assistant["content"] as? String {
+            let badge = (assistant["badge"] as? String) ?? "PC ULTRON"
+            return UltronMessage(role: .assistant, content: content, badge: badge)
         }
         return nil
     }
@@ -774,8 +762,8 @@ final class UltronClient {
     // MARK: - Full ULTRON OS PC + 5G+ Parity Endpoints
 
     private func makeLanRequest(path: String, method: String = "GET", settings: UltronSettingsStore, body: [String: Any]? = nil) -> URLRequest? {
-        let base = normalizedBaseUrl(settings.pcBaseUrl)
-        guard !base.isEmpty, let url = URL(string: "\(base)\(path)") else { return nil }
+        guard let base = candidateBaseUrls(settings: settings).first,
+              let url = URL(string: "\(base)\(path)") else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = method
         if !settings.pcToken.isEmpty {
@@ -954,32 +942,25 @@ final class UltronClient {
     }
 
     func executePCAutomation(action: String, target: String = "", settings: UltronSettingsStore) async -> (Bool, String) {
-        guard let req = makeLanRequest(
+        guard !candidateBaseUrls(settings: settings).isEmpty else {
+            return (false, "PC URL not configured.")
+        }
+        if let (data, _) = await sendPcRequest(
             path: "/api/automation/execute",
             method: "POST",
             settings: settings,
             body: ["action": action, "target": target]
-        ) else {
-            return (false, "PC URL not configured.")
+        ),
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let msg = (json["message"] as? String) ?? "Executed \(action)."
+            let ok = (json["success"] as? Bool) ?? true
+            return (ok, msg)
         }
-        do {
-            let (data, resp) = try await lanSession.data(for: req)
-            if let http = resp as? HTTPURLResponse, http.statusCode == 200,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                let msg = (json["message"] as? String) ?? "Executed \(action)."
-                let ok = (json["success"] as? Bool) ?? true
-                return (ok, msg)
-            }
-            return (false, "PC automation returned error.")
-        } catch {
-            return (false, "PC unreachable — connect to same Wi-Fi as your laptop.")
-        }
+        return (false, "PC unreachable — connect on Wi-Fi or configure 5G Tunnel URL in Settings.")
     }
 
     func fetchPCTelemetry(settings: UltronSettingsStore) async -> RemoteSystemSnapshot? {
-        guard let req = makeLanRequest(path: "/api/telemetry", settings: settings),
-              let (data, resp) = try? await lanSession.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
+        guard let (data, _) = await sendPcRequest(path: "/api/telemetry", settings: settings),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let sys = json["system"] as? [String: Any] else {
             return nil
@@ -1156,5 +1137,151 @@ final class UltronClient {
             history: []
         )
         return reply?.content ?? (err ?? "Connect Gemini API or PC to run research.")
+    }
+
+    // MARK: - Phase 17 Continuity, Protocols, Universal Clipboard & Autonomous Missions
+
+    private func parseMissionDict(_ dict: [String: Any]) -> RemoteMissionItem? {
+        guard let id = dict["id"] as? String,
+              let goal = dict["goal"] as? String else { return nil }
+        return RemoteMissionItem(
+            id: id,
+            goal: goal,
+            preset: (dict["preset"] as? String) ?? "custom",
+            status: (dict["status"] as? String) ?? "running",
+            currentStep: (dict["current_step"] as? Int) ?? 0,
+            totalSteps: (dict["total_steps"] as? Int) ?? 4,
+            progressPercent: (dict["progress_percent"] as? Int) ?? 0,
+            currentStepLabel: (dict["current_step_label"] as? String) ?? "",
+            resultSummary: (dict["result_summary"] as? String) ?? ""
+        )
+    }
+
+    private func parseClipboardDict(_ dict: [String: Any]) -> SharedClipboardItem? {
+        guard let id = dict["id"] as? String,
+              let text = dict["text"] as? String else { return nil }
+        return SharedClipboardItem(
+            id: id,
+            text: text,
+            source: (dict["source"] as? String) ?? "pc",
+            kind: (dict["kind"] as? String) ?? "text",
+            title: (dict["title"] as? String) ?? String(text.prefix(40)),
+            timestamp: (dict["timestamp"] as? String) ?? ""
+        )
+    }
+
+    func fetchContinuityStatus(settings: UltronSettingsStore) async -> (activeProtocolName: String?, activeMission: RemoteMissionItem?, missions: [RemoteMissionItem], clipboard: [SharedClipboardItem]) {
+        var protoName: String?
+        var activeMsn: RemoteMissionItem?
+        var msnList: [RemoteMissionItem] = []
+        var clipList: [SharedClipboardItem] = []
+
+        if let (data, _) = await sendPcRequest(path: "/api/continuity/status", settings: settings),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let activeProto = json["active_protocol"] as? [String: Any] {
+                protoName = activeProto["name"] as? String
+            }
+            if let activeDict = json["active_mission"] as? [String: Any] {
+                activeMsn = parseMissionDict(activeDict)
+            }
+            if let arr = json["missions"] as? [[String: Any]] {
+                msnList = arr.compactMap { parseMissionDict($0) }
+            }
+        }
+
+        if let (data, _) = await sendPcRequest(path: "/api/continuity/clipboard?limit=12", settings: settings),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let arr = json["items"] as? [[String: Any]] {
+            clipList = arr.compactMap { parseClipboardDict($0) }
+        }
+
+        return (protoName, activeMsn, msnList, clipList)
+    }
+
+    func pushClipboardToPC(_ text: String, settings: UltronSettingsStore) async -> Bool {
+        let res = await sendPcRequest(
+            path: "/api/continuity/clipboard",
+            method: "POST",
+            settings: settings,
+            body: ["text": text, "source": "iphone"]
+        )
+        return res != nil
+    }
+
+    func fetchLatestClipboardFromPC(settings: UltronSettingsStore) async -> SharedClipboardItem? {
+        guard let (data, _) = await sendPcRequest(path: "/api/continuity/clipboard?limit=1", settings: settings),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let latest = json["latest"] as? [String: Any] else {
+            return nil
+        }
+        return parseClipboardDict(latest)
+    }
+
+    func activateProtocolOnPC(_ protocolId: String, settings: UltronSettingsStore) async -> (Bool, String) {
+        if let (data, _) = await sendPcRequest(
+            path: "/api/protocols/activate",
+            method: "POST",
+            settings: settings,
+            body: ["protocol_id": protocolId, "source": "iphone"]
+        ),
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let proto = json["protocol"] as? [String: Any],
+        let name = proto["name"] as? String {
+            return (true, "Activated \(name) across PC & iPhone 15.")
+        }
+        return (false, "Protocol applied locally on iPhone 15.")
+    }
+
+    func startMissionOnPC(goal: String, preset: String = "custom", settings: UltronSettingsStore) async -> RemoteMissionItem? {
+        guard let (data, _) = await sendPcRequest(
+            path: "/api/missions/start",
+            method: "POST",
+            settings: settings,
+            body: ["goal": goal, "preset": preset, "source": "iphone"]
+        ),
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let dict = json["mission"] as? [String: Any] else {
+            return nil
+        }
+        return parseMissionDict(dict)
+    }
+
+    func fetchMissionsFromPC(settings: UltronSettingsStore) async -> [RemoteMissionItem] {
+        guard let (data, _) = await sendPcRequest(path: "/api/missions?limit=12", settings: settings),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = json["missions"] as? [[String: Any]] else {
+            return []
+        }
+        return arr.compactMap { parseMissionDict($0) }
+    }
+
+    func cancelMissionOnPC(_ missionId: String, settings: UltronSettingsStore) async -> Bool {
+        let res = await sendPcRequest(
+            path: "/api/missions/\(missionId)/cancel",
+            method: "POST",
+            settings: settings,
+            body: [:]
+        )
+        return res != nil
+    }
+
+    func saveVoicemailNoteToPC(
+        settings: UltronSettingsStore,
+        caller: String,
+        phone: String,
+        note: String
+    ) async -> Bool {
+        let res = await sendPcRequest(
+            path: "/api/comms/voicemails",
+            method: "POST",
+            settings: settings,
+            body: [
+                "caller": caller,
+                "phone": phone,
+                "note": note,
+                "source": "iphone_voicemail",
+            ]
+        )
+        return res != nil
     }
 }

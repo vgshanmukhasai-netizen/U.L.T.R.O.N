@@ -144,6 +144,8 @@ export default function CommsActivityPage({ backendLive, commsActivity, onActivi
     screened_calls: 0,
     total_whatsapp: 0,
     total_calls: 0,
+    voicemail_count: 0,
+    unread_voicemails: 0,
   };
 
   const items = (activity?.activities || []).filter((item) => {
@@ -200,6 +202,9 @@ export default function CommsActivityPage({ backendLive, commsActivity, onActivi
           <span className="pill-badge mono" style={{ fontSize: 11, color: '#D7CCC0' }}>
             Screened: {summary.screened_calls}
           </span>
+          <span className="pill-badge mono" style={{ fontSize: 11, color: '#7DF9AA' }}>
+            Voicemails DB: {summary.voicemail_count || 0}
+          </span>
           <button
             className="icon-btn"
             onClick={handleMarkRead}
@@ -224,6 +229,7 @@ export default function CommsActivityPage({ backendLive, commsActivity, onActivi
           <div style={{ display: 'flex', gap: 6 }}>
             {[
               { id: 'all', label: `ALL (${(activity?.activities || []).length})` },
+              { id: 'voicemail', label: `VOICEMAIL NOTES DB (${summary.voicemail_count || 0})` },
               { id: 'whatsapp', label: `WHATSAPP (${summary.total_whatsapp})` },
               { id: 'call', label: `CALL LOGS (${summary.total_calls})` },
             ].map((tab) => (
@@ -349,7 +355,7 @@ export default function CommsActivityPage({ backendLive, commsActivity, onActivi
                         </span>
                       )}
                       <span className="pill-badge mono" style={{ fontSize: 9.5, padding: '2px 6px' }}>
-                        {isWa ? 'WHATSAPP' : status.toUpperCase()}
+                        {isWa ? 'WHATSAPP' : item.kind === 'voicemail' ? 'VOICEMAIL NOTE' : status.toUpperCase()}
                       </span>
                     </div>
                     {item.body && (

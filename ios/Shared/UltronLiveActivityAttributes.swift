@@ -9,6 +9,8 @@ struct UltronLiveActivityAttributes: ActivityAttributes {
         var pcOnline: Bool
         var batteryPercent: Int
         var unreadEmails: Int
+        var missionTitle: String = ""
+        var missionProgress: Int = 0
     }
 
     var operatorName: String

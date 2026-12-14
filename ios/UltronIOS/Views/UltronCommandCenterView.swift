@@ -76,6 +76,10 @@ struct UltronCommandCenterView: View {
                             BriefingParityPanel()
                         case .monitor:
                             MonitorParityPanel()
+                        case .continuity:
+                            ContinuityMissionsParityPanel()
+                        case .desk:
+                            DeskConsoleView()
                         case .tracker, .comms:
                             launcherModule
                         }
@@ -400,19 +404,46 @@ private struct VisionParityPanel: View {
     @EnvironmentObject private var appState: AppState
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var previewImageData: Data?
+    @State private var scanProfile: String = "General"
+    @State private var speakDiagnosis: Bool = true
     @State private var promptText: String = "Explain what is on this screen and suggest next steps."
     @State private var analysisResult: String = ""
     @State private var analyzing: Bool = false
 
+    private let profiles = ["General", "Circuit / PCB", "Code / Debug", "Math / Study"]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("VISION AI · SCREEN & PHOTO COPILOT")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundColor(UltronTheme.goldBright)
+            HStack {
+                Text("TACTICAL HUD SCANNER · VISION AI")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(UltronTheme.goldBright)
+                Spacer()
+                Toggle("Speak", isOn: $speakDiagnosis)
+                    .labelsHidden()
+                    .tint(UltronTheme.gold)
+            }
+
+            Picker("Scan Mode", selection: $scanProfile) {
+                ForEach(profiles, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: scanProfile) { _, mode in
+                switch mode {
+                case "Circuit / PCB":
+                    promptText = "Identify electronic components, wiring connections, polarity, and potential shorts."
+                case "Code / Debug":
+                    promptText = "Read the code/error on screen, diagnose the bug, and give the exact fix."
+                case "Math / Study":
+                    promptText = "Solve this problem step by step and summarize key formulas."
+                default:
+                    promptText = "Explain what is on this screen and suggest next steps."
+                }
+            }
 
             HStack(spacing: 10) {
                 PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                    Label("Pick Photo / Screenshot", systemImage: "photo.on.rectangle")
+                    Label("Pick Photo / Scan", systemImage: "viewfinder")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -437,7 +468,7 @@ private struct VisionParityPanel: View {
                         if let frame = await appState.client.fetchPCLiveScreenFrame(settings: appState.settings) {
                             previewImageData = frame
                         } else {
-                            analysisResult = "PC live screen unavailable — pair over Wi-Fi and enable Screen Copilot on PC."
+                            analysisResult = "PC live screen unavailable — pair over Wi-Fi or 5G Tunnel and enable Screen Copilot."
                         }
                     }
                 } label: {
@@ -453,11 +484,28 @@ private struct VisionParityPanel: View {
             }
 
             if let data = previewImageData, let uiImg = UIImage(data: data) {
-                Image(uiImage: uiImg)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxHeight: 200)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                ZStack {
+                    Image(uiImage: uiImg)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: 205)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(UltronTheme.crimsonBright.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [14, 8]))
+                    VStack {
+                        HStack {
+                            Text("HUD TARGET · \(scanProfile.uppercased())")
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.black.opacity(0.75)))
+                                .foregroundColor(UltronTheme.goldBright)
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                    .padding(8)
+                }
             }
 
             TextField("What should ULTRON look for?", text: $promptText)
@@ -466,18 +514,23 @@ private struct VisionParityPanel: View {
             Button {
                 guard let jpeg = previewImageData else { return }
                 analyzing = true
+                appState.playHaptic(.lockOn)
                 Task {
                     let (text, err) = await appState.client.analyzeVisionImage(
                         jpeg,
-                        prompt: promptText,
+                        prompt: "[\(scanProfile) Scan] \(promptText)",
                         settings: appState.settings,
                         pcOnline: appState.pcOnline
                     )
                     analyzing = false
-                    analysisResult = text ?? (err ?? "Analysis failed.")
+                    let output = text ?? (err ?? "Analysis failed.")
+                    analysisResult = output
+                    if speakDiagnosis && text != nil {
+                        await appState.voice.speakWithUltronVoice(output, client: appState.client, settings: appState.settings, pcOnline: appState.pcOnline)
+                    }
                 }
             } label: {
-                Text(analyzing ? "Analyzing..." : "Analyze with ULTRON Vision")
+                Text(analyzing ? "Scanning..." : "Scan with ULTRON HUD")
                     .font(.system(size: 13, weight: .bold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
@@ -787,7 +840,7 @@ private struct AutomationParityPanel: View {
                 ForEach(pcControls) { ctrl in
                     Button {
                         Task {
-                            let (_, msg) = await appState.client.executePCAutomation(action: ctrl.action, target: ctrl.target, settings: appState.settings)
+                            let (_, msg) = await appState.executeSensitivePCAutomation(action: ctrl.action, target: ctrl.target)
                             feedback = msg
                         }
                     } label: {
@@ -941,6 +994,231 @@ private struct MonitorParityPanel: View {
                     .foregroundColor(UltronTheme.textSecondary)
                     .padding(12)
                     .background(RoundedRectangle(cornerRadius: 12).fill(UltronTheme.panelDark))
+            }
+        }
+    }
+}
+
+// MARK: - 12. Phase 17 Continuity, Protocols, Autonomous Missions, Clipboard & Study Flashcards
+
+private struct ContinuityMissionsParityPanel: View {
+    @EnvironmentObject private var appState: AppState
+    @State private var missionGoal: String = ""
+    @State private var notice: String = ""
+    @State private var revealedCards: Set<String> = []
+    @State private var cardQuestion: String = ""
+    @State private var cardAnswer: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("SMART PROTOCOL MODES · ACTIVE: \(appState.features.activeProtocolName.uppercased())")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(UltronTheme.goldBright)
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach(UltronProtocolItem.defaults) { proto in
+                    let active = (appState.settings.activeProtocolId == proto.id)
+                    Button {
+                        Task {
+                            notice = await appState.activateProtocolEverywhere(proto.id)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(proto.shortLabel)
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(active ? .black : UltronTheme.crimsonBright)
+                            Text(proto.name)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(active ? .black : UltronTheme.textPrimary)
+                                .lineLimit(1)
+                            Text(proto.tagline)
+                                .font(.caption2)
+                                .foregroundColor(active ? .black.opacity(0.8) : UltronTheme.textSecondary)
+                                .lineLimit(2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 11).fill(active ? UltronTheme.gold : UltronTheme.panelDark))
+                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(active ? UltronTheme.goldBright : UltronTheme.glassBorder, lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 11))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !notice.isEmpty {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundColor(UltronTheme.goldBright)
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(UltronTheme.panelDark))
+            }
+
+            Divider().overlay(UltronTheme.glassBorder)
+
+            Text("AUTONOMOUS BACKGROUND MISSIONS")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(UltronTheme.crimsonBright)
+
+            HStack(spacing: 8) {
+                TextField("Dispatch mission to PC + Dynamic Island...", text: $missionGoal)
+                    .textFieldStyle(.roundedBorder)
+                Button("Go") {
+                    let g = missionGoal.trimmingCharacters(in: .whitespacesAndNewlines)
+                    missionGoal = ""
+                    Task {
+                        notice = await appState.startMissionEverywhere(goal: g.isEmpty ? "ULTRON Health Audit" : g)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(UltronTheme.crimson)
+            }
+
+            HStack(spacing: 8) {
+                Button("PC Health Audit") {
+                    Task { notice = await appState.startMissionEverywhere(goal: "PC Health & Telemetry Audit", preset: "system_health") }
+                }
+                .font(.caption.bold())
+                .buttonStyle(.borderedProminent)
+                .tint(UltronTheme.gold)
+
+                Button("Workspace Sync") {
+                    Task { notice = await appState.startMissionEverywhere(goal: "PC <-> iPhone Workspace Sync", preset: "workspace_sync") }
+                }
+                .font(.caption.bold())
+                .buttonStyle(.borderedProminent)
+                .tint(UltronTheme.panelDark)
+            }
+
+            if let mission = appState.features.activeMission {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(mission.goal)
+                            .font(.caption.bold())
+                            .foregroundColor(UltronTheme.goldBright)
+                        Spacer()
+                        Text("\(mission.status.uppercased()) \(mission.progressPercent)%")
+                            .font(.caption2.monospaced())
+                            .foregroundColor(UltronTheme.crimsonBright)
+                    }
+                    ProgressView(value: Double(mission.progressPercent), total: 100.0)
+                        .tint(UltronTheme.gold)
+                    Text(mission.currentStepLabel.isEmpty ? mission.resultSummary : mission.currentStepLabel)
+                        .font(.caption2)
+                        .foregroundColor(UltronTheme.textSecondary)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(UltronTheme.panelDark))
+            }
+
+            Divider().overlay(UltronTheme.glassBorder)
+
+            Text("UNIVERSAL NEURAL CLIPBOARD")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(UltronTheme.goldBright)
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { notice = await appState.pushIphoneClipboardToPC() }
+                } label: {
+                    Label("Push iPhone Clip -> PC", systemImage: "arrow.up.doc.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(UltronTheme.gold))
+                        .foregroundColor(.black)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    Task { notice = await appState.pullPCClipboardToIphone() }
+                } label: {
+                    Label("Pull PC Clip -> iPhone", systemImage: "arrow.down.doc.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(UltronTheme.panelDark))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(UltronTheme.glassBorder, lineWidth: 1))
+                        .foregroundColor(UltronTheme.goldBright)
+                }
+                .buttonStyle(.plain)
+            }
+
+            ForEach(appState.features.clipboardItems.prefix(4)) { clip in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(clip.source.uppercased()) · \(clip.title)")
+                            .font(.caption2.bold().monospaced())
+                            .foregroundColor(UltronTheme.gold)
+                        Text(clip.text)
+                            .font(.caption)
+                            .foregroundColor(UltronTheme.textPrimary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    Button("Copy") {
+                        UIPasteboard.general.string = clip.text
+                        appState.playHaptic(.lockOn)
+                        notice = "Copied to iPhone clipboard."
+                    }
+                    .font(.caption2.bold())
+                    .foregroundColor(UltronTheme.crimsonBright)
+                }
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 10).fill(UltronTheme.panelDark))
+            }
+
+            Divider().overlay(UltronTheme.glassBorder)
+
+            Text("OFFLINE STUDY FLASHCARDS (\(appState.features.flashcards.count))")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(UltronTheme.goldBright)
+
+            HStack(spacing: 6) {
+                TextField("Question", text: $cardQuestion)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Answer", text: $cardAnswer)
+                    .textFieldStyle(.roundedBorder)
+                Button("+") {
+                    appState.features.addFlashcard(question: cardQuestion, answer: cardAnswer)
+                    cardQuestion = ""
+                    cardAnswer = ""
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(UltronTheme.gold)
+            }
+
+            ForEach(appState.features.flashcards) { card in
+                let revealed = revealedCards.contains(card.id)
+                Button {
+                    appState.playHaptic(.neuralPulse)
+                    if revealed {
+                        revealedCards.remove(card.id)
+                    } else {
+                        revealedCards.insert(card.id)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(card.topic.uppercased())
+                                .font(.caption2.bold().monospaced())
+                                .foregroundColor(UltronTheme.crimsonBright)
+                            Spacer()
+                            Text(revealed ? "ANSWER" : "TAP TO FLIP")
+                                .font(.caption2.monospaced())
+                                .foregroundColor(UltronTheme.gold)
+                        }
+                        Text(revealed ? card.answer : card.question)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(UltronTheme.textPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(UltronTheme.panelDark))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(UltronTheme.glassBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
         }
     }

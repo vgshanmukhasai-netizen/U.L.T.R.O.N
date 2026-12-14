@@ -37,6 +37,9 @@ final class AppState: ObservableObject {
     let tracker = DeviceTrackerManager()
     let comms = CommsActivityManager()
     let features = UltronFeatureStore()
+    let haptics = NeuralHapticsEngine()
+    let directLink = DirectLinkManager()
+    let hardwareTrigger = HardwareButtonTrigger()
 
     private var savedBrightness: CGFloat?
     private var lastStatusRefreshAt: Date = .distantPast
@@ -65,6 +68,80 @@ final class AppState: ObservableObject {
             Task { @MainActor [weak self] in self?.refreshBatteryState() }
         }
         applyIdleTimerPolicy()
+        configureHardwareAndDirectCallbacks()
+    }
+
+    func configureHardwareAndDirectCallbacks() {
+        directLink.onLiveRegistry = { [weak self] snap in
+            self?.tracker.applyDirectSnapshot(snap)
+        }
+        directLink.onRemoteCommand = { [weak self] cmdId, action, msg in
+            guard let self else { return }
+            if action == "ring" {
+                self.playHaptic(.alert)
+                let alertText = msg.isEmpty ? "Locator beacon received directly from your Windows laptop, \(self.settings.operatorName)." : msg
+                self.setScreensaverDimmed(false)
+                self.showTrackerSheet = true
+                self.messages.append(UltronMessage(role: .assistant, content: alertText, badge: "DIRECT · LOCATOR"))
+                Task {
+                    await self.client.ackDeviceCommand(commandId: cmdId, settings: self.settings)
+                    await self.speakReply(alertText)
+                }
+            }
+        }
+        directLink.onVoicemailSaved = { [weak self] callerName in
+            self?.playHaptic(.lockOn)
+            self?.messages.append(UltronMessage(role: .assistant, content: "Voicemail note from \(callerName) saved to PC Database.", badge: "VOICEMAIL · DB"))
+        }
+        if settings.volumeButtonVoicemailTrigger {
+            hardwareTrigger.start { [weak self] in
+                guard let self, self.settings.volumeButtonVoicemailTrigger, !self.voice.isListening else { return }
+                self.playHaptic(.alert)
+                Task { await self.runOnCommandBusyScreening() }
+            }
+        }
+    }
+
+    func updateVolumeTriggerPolicy() {
+        if settings.volumeButtonVoicemailTrigger {
+            configureHardwareAndDirectCallbacks()
+        } else {
+            hardwareTrigger.stop()
+        }
+    }
+
+    func connectDirectLinkAndLiveLocation() async {
+        await directLink.connect(settings: settings)
+        if directLink.isDirectConnected {
+            pcOnline = true
+            routeState = .pcReady
+        }
+        tracker.startLiveTracking { [weak self] loc, addr in
+            guard let self else { return }
+            Task {
+                await self.directLink.sendLocationLive(
+                    deviceId: self.tracker.deviceId,
+                    name: self.tracker.deviceDisplayName,
+                    lat: loc.coordinate.latitude,
+                    lon: loc.coordinate.longitude,
+                    accuracyM: loc.horizontalAccuracy,
+                    address: addr,
+                    batteryPercent: self.batteryPercent,
+                    isCharging: self.isCharging
+                )
+            }
+        }
+    }
+
+    func autoDiscoverAndConnectDirect() async -> String {
+        if let found = await directLink.discoverPcOnLan() {
+            settings.pcBaseUrl = found
+            await connectDirectLinkAndLiveLocation()
+            await refreshStatus(force: true)
+            return "Direct P2P linked to \(found) (\(directLink.latencyMs)ms)"
+        }
+        await connectDirectLinkAndLiveLocation()
+        return directLink.isDirectConnected ? "Connected directly to PC!" : "No PC beacon found on this Wi-Fi — ensure ULTRON is running on PC."
     }
 
     func refreshBatteryState() {
@@ -93,14 +170,23 @@ final class AppState: ObservableObject {
         case .screensaver: statusLabel = "ECO HUD"
         case .idle: statusLabel = isScreensaverDimmed ? "ECO HUD" : "READY"
         }
+        let runningMission = features.activeMission?.status == "running" ? features.activeMission : nil
         liveActivity.startOrUpdate(
             operatorName: settings.operatorName,
             status: statusLabel,
             routeLabel: activeModel,
             pcOnline: pcOnline,
             batteryPercent: batteryPercent,
-            unreadEmails: unreadEmails
+            unreadEmails: unreadEmails,
+            missionTitle: runningMission?.goal ?? "",
+            missionProgress: runningMission?.progressPercent ?? 0
         )
+    }
+
+    func playHaptic(_ pattern: NeuralHapticPattern) {
+        if settings.hapticsEnabled {
+            haptics.play(pattern)
+        }
     }
 
     func setScreensaverDimmed(_ dimmed: Bool) {
@@ -223,8 +309,39 @@ final class AppState: ObservableObject {
         }
         phase = .speaking
         await voice.speakWithUltronVoice(text, client: client, settings: settings, pcOnline: pcOnline) { [weak self] in
-            self?.phase = .idle
+            guard let self else { return }
+            self.phase = .idle
+            if self.voice.liveVoiceActive && !self.voice.isListening {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard let self, self.voice.liveVoiceActive else { return }
+                    self.toggleVoiceCapture()
+                }
+            }
         }
+    }
+
+    func toggleLiveVoiceMode() {
+        voice.liveVoiceActive.toggle()
+        settings.liveVoiceMode = voice.liveVoiceActive
+        if voice.liveVoiceActive {
+            playHaptic(.protocolShift)
+            if voice.isSpeaking {
+                interruptAndListen()
+            } else if !voice.isListening {
+                toggleVoiceCapture()
+            }
+        } else {
+            voice.stopListening()
+            phase = .idle
+        }
+    }
+
+    func interruptAndListen() {
+        playHaptic(.lockOn)
+        voice.interruptSpeaking()
+        phase = .idle
+        toggleVoiceCapture()
     }
 
     func syncCommsActivity() async {
@@ -249,7 +366,6 @@ final class AppState: ObservableObject {
             }
         }
         voice.playBusyTone()
-        try? await Task.sleep(nanoseconds: 350_000_000)
 
         phase = .listening
         voice.startListening(
@@ -260,25 +376,22 @@ final class AppState: ObservableObject {
                 guard let self else { return }
                 self.quickCommandPrompt = ""
                 let who = caller.isEmpty ? "Caller" : caller
-                self.comms.addCallLog(
+                self.comms.addVoicemailNote(
                     caller: who,
                     phone: phone,
-                    direction: "incoming",
-                    status: "screened",
                     note: callerMsg,
-                    source: "iphone_screen"
+                    source: "iphone_voicemail"
                 )
                 Task {
-                    _ = await self.client.logCallToPC(
+                    await self.directLink.sendVoicemailNote(caller: who, phone: phone, note: callerMsg)
+                    _ = await self.client.saveVoicemailNoteToPC(
                         settings: self.settings,
                         caller: who,
                         phone: phone,
-                        direction: "incoming",
-                        status: "screened",
                         note: callerMsg
                     )
-                    let confirm = "Message from \(who) recorded and saved: \(callerMsg)"
-                    self.messages.append(UltronMessage(role: .assistant, content: confirm, badge: "CALL LOG · SAVED"))
+                    let confirm = "Voicemail note from \(who) saved to database: \(callerMsg)"
+                    self.messages.append(UltronMessage(role: .assistant, content: confirm, badge: "VOICEMAIL · SAVED TO DB"))
                     await self.speakReply(confirm)
                 }
             },
@@ -292,9 +405,9 @@ final class AppState: ObservableObject {
                     direction: "incoming",
                     status: "busy_replied",
                     note: greeting,
-                    source: "iphone_screen"
+                    source: "iphone_voicemail"
                 )
-                self.messages.append(UltronMessage(role: .assistant, content: errMsg, badge: "CALL SCREEN · LOGGED"))
+                self.messages.append(UltronMessage(role: .assistant, content: errMsg, badge: "VOICEMAIL · LOGGED"))
             }
         )
     }
@@ -330,8 +443,10 @@ final class AppState: ObservableObject {
         async let tasksTask = client.fetchTasksFromPC(settings: settings)
         async let briefingTask = client.fetchGoogleBriefingFromPC(settings: settings)
         async let sysTask = client.fetchPCTelemetry(settings: settings)
+        async let continuityTask = client.fetchContinuityStatus(settings: settings)
 
         let (pcFacts, tutorPair, pcTasks, briefingPair, pcSys) = await (memTask, tutorTask, tasksTask, briefingTask, sysTask)
+        let contSnap = await continuityTask
         let (pcLessons, pcSkills) = tutorPair
         let (pcEmails, pcEvents) = briefingPair
         for fact in pcFacts {
@@ -349,6 +464,112 @@ final class AppState: ObservableObject {
         features.emails = pcEmails
         features.events = pcEvents
         features.pcTelemetry = pcSys
+        if let protoName = contSnap.activeProtocolName {
+            features.activeProtocolName = protoName
+        }
+        if let actM = contSnap.activeMission {
+            features.activeMission = actM
+        }
+        if !contSnap.missions.isEmpty {
+            features.missions = contSnap.missions
+        }
+        features.clipboardItems = contSnap.clipboard
+        syncLiveActivity()
+    }
+
+    // MARK: - Phase 17 Protocols, Missions, Universal Clipboard & Face ID Guard
+
+    func activateProtocolEverywhere(_ protocolId: String) async -> String {
+        let localProto = features.applyProtocolLocally(protocolId)
+        settings.activeProtocolId = localProto.id
+        switchPersonality(localProto.personalityId)
+        playHaptic(.protocolShift)
+        if localProto.id == "night_standby" {
+            setScreensaverDimmed(true)
+        }
+        if pcOnline {
+            let (_, msg) = await client.activateProtocolOnPC(localProto.id, settings: settings)
+            return msg
+        }
+        return "Activated \(localProto.name) on iPhone 15."
+    }
+
+    func startMissionEverywhere(goal: String, preset: String = "custom") async -> String {
+        playHaptic(.neuralPulse)
+        let localPending = RemoteMissionItem(
+            id: "msn_local_\(UUID().uuidString.prefix(6).lowercased())",
+            goal: goal,
+            preset: preset,
+            status: "running",
+            currentStep: 1,
+            totalSteps: 4,
+            progressPercent: 20,
+            currentStepLabel: "Dispatching mission to ULTRON core...",
+            resultSummary: ""
+        )
+        features.activeMission = localPending
+        syncLiveActivity()
+
+        if pcOnline, let remoteMission = await client.startMissionOnPC(goal: goal, preset: preset, settings: settings) {
+            features.activeMission = remoteMission
+            features.missions.insert(remoteMission, at: 0)
+            syncLiveActivity()
+            return "Mission dispatched to PC: \(remoteMission.goal)"
+        }
+        return "Mission queued on iPhone HUD: \(goal)"
+    }
+
+    func pushIphoneClipboardToPC() async -> String {
+        guard let copied = PhoneActionRouter.readCopiedMessage() else {
+            return "iPhone clipboard is empty — copy any text first."
+        }
+        playHaptic(.neuralPulse)
+        let ok = await client.pushClipboardToPC(copied, settings: settings)
+        let preview = SharedClipboardItem(
+            id: "clip_\(UUID().uuidString.prefix(6))",
+            text: copied,
+            source: "iphone",
+            kind: "text",
+            title: String(copied.prefix(40)),
+            timestamp: "Now"
+        )
+        features.clipboardItems.insert(preview, at: 0)
+        return ok ? "Pushed iPhone clipboard to PC!" : "Saved locally — pair PC to sync."
+    }
+
+    func pullPCClipboardToIphone() async -> String {
+        guard let latest = await client.fetchLatestClipboardFromPC(settings: settings) else {
+            return "No synced clipboard item found on PC."
+        }
+        UIPasteboard.general.string = latest.text
+        playHaptic(.lockOn)
+        return "Copied PC clipboard to iPhone: \(latest.text)"
+    }
+
+    func lockLaptopSecurely() async -> (Bool, String) {
+        if settings.requireFaceIdForSensitive {
+            let verified = await BiometricGuard.authorize(reason: "Authorize ULTRON to lock your Windows laptop")
+            guard verified else {
+                playHaptic(.alert)
+                return (false, "Face ID verification cancelled — laptop unchanged.")
+            }
+        }
+        playHaptic(.lockOn)
+        let ok = await client.lockLaptop(settings: settings)
+        return (ok, ok ? "Windows laptop screen locked securely." : "Could not reach Windows laptop — verify Wi-Fi or 5G Tunnel.")
+    }
+
+    func executeSensitivePCAutomation(action: String, target: String = "") async -> (Bool, String) {
+        let sensitive = (action == "lock_screen" || action == "sleep_pc")
+        if sensitive && settings.requireFaceIdForSensitive {
+            let verified = await BiometricGuard.authorize(reason: "Authorize ULTRON sensitive PC command: \(action)")
+            guard verified else {
+                playHaptic(.alert)
+                return (false, "Face ID verification cancelled.")
+            }
+        }
+        playHaptic(.lockOn)
+        return await client.executePCAutomation(action: action, target: target, settings: settings)
     }
 
     func switchPersonality(_ id: String) {
@@ -480,11 +701,11 @@ final class AppState: ObservableObject {
             return
         }
 
-        if ["show call logs", "my call logs", "recent calls", "missed calls", "show activity", "recent activities", "open activity hub", "calls and whatsapp"].contains(norm) {
+        if ["show call logs", "my call logs", "recent calls", "missed calls", "show activity", "recent activities", "open activity hub", "calls and whatsapp", "show voicemails", "voicemail notes", "caller notes"].contains(norm) {
             messages.append(UltronMessage(role: .user, content: cleaned, badge: "SHANNU"))
             await syncCommsActivity()
             showActivitySheet = true
-            let summaryReply = "Opening your Calls and WhatsApp Activity Hub, \(settings.operatorName). \(comms.unreadWhatsapp) unread WhatsApp and \(comms.missedCalls) missed calls."
+            let summaryReply = "Opening your Calls, WhatsApp & Voicemails Database, \(settings.operatorName). \(comms.voicemailCount) voicemail notes, \(comms.unreadWhatsapp) unread WhatsApp, and \(comms.missedCalls) missed calls."
             messages.append(UltronMessage(role: .assistant, content: summaryReply, badge: "COMMS · HUB"))
             if shouldSpeak {
                 await speakReply(summaryReply)
@@ -533,10 +754,7 @@ final class AppState: ObservableObject {
 
         if ["lock my laptop", "lock my pc", "lock laptop"].contains(norm) {
             messages.append(UltronMessage(role: .user, content: cleaned, badge: "SHANNU"))
-            let ok = await client.lockLaptop(settings: settings)
-            let replyText = ok
-                ? "Windows laptop screen locked remotely, \(settings.operatorName)."
-                : "Could not reach your Windows laptop to lock it — verify Wi-Fi pairing in Settings."
+            let (_, replyText) = await lockLaptopSecurely()
             messages.append(UltronMessage(role: .assistant, content: replyText, badge: "SECURITY · LOCK"))
             if shouldSpeak {
                 await speakReply(replyText)
@@ -625,6 +843,11 @@ final class AppState: ObservableObject {
             "what's on my calendar": .briefing,
             "open monitor": .monitor,
             "system monitor": .monitor,
+            "open continuity": .continuity,
+            "open missions": .continuity,
+            "open desk console": .desk,
+            "desk console": .desk,
+            "standby desk": .desk,
         ]
         if let targetMod = moduleRoutes[norm] {
             selectedFeatureModule = targetMod
@@ -646,6 +869,66 @@ final class AppState: ObservableObject {
         if let (act, tgt) = pcRemoteMap[norm] {
             let (_, msg) = await client.executePCAutomation(action: act, target: tgt, settings: settings)
             messages.append(UltronMessage(role: .assistant, content: msg, badge: "PC · REMOTE"))
+            if shouldSpeak { await speakReply(msg) } else { phase = .idle }
+            return
+        }
+
+        // Phase 17: Live Voice Mode, Protocols, Universal Clipboard & Autonomous Missions
+        if norm == "start live voice" || norm == "live voice call" {
+            voice.liveVoiceActive = true
+            settings.liveVoiceMode = true
+            playHaptic(.protocolShift)
+            let reply = "Full-duplex live voice call armed, \(settings.operatorName). Speak anytime — tap Interrupt if you want to cut in."
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "VOICE · LIVE CALL"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+        if norm == "stop live voice" || norm == "end live voice" {
+            voice.liveVoiceActive = false
+            settings.liveVoiceMode = false
+            let reply = "Ended continuous live voice call, \(settings.operatorName)."
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "VOICE · MANUAL"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+
+        let protoAliases: [String: String] = [
+            "activate deep work protocol": "deep_work",
+            "deep work protocol": "deep_work",
+            "deep work mode": "deep_work",
+            "activate study protocol": "exam_study",
+            "activate exam protocol": "exam_study",
+            "exam study protocol": "exam_study",
+            "activate overdrive protocol": "overdrive",
+            "overdrive protocol": "overdrive",
+            "activate night standby": "night_standby",
+            "night standby protocol": "night_standby",
+        ]
+        if let protoId = protoAliases[norm] {
+            let msg = await activateProtocolEverywhere(protoId)
+            messages.append(UltronMessage(role: .assistant, content: msg, badge: "PROTOCOL · SHIFT"))
+            if shouldSpeak { await speakReply(msg) } else { phase = .idle }
+            return
+        }
+
+        if norm == "send clipboard to pc" || norm == "push clipboard" {
+            let msg = await pushIphoneClipboardToPC()
+            messages.append(UltronMessage(role: .assistant, content: msg, badge: "CLIPBOARD · PUSH"))
+            if shouldSpeak { await speakReply(msg) } else { phase = .idle }
+            return
+        }
+
+        if norm == "get pc clipboard" || norm == "pull clipboard" || norm == "pull pc clipboard" {
+            let msg = await pullPCClipboardToIphone()
+            messages.append(UltronMessage(role: .assistant, content: msg, badge: "CLIPBOARD · PULL"))
+            if shouldSpeak { await speakReply(msg) } else { phase = .idle }
+            return
+        }
+
+        if norm.hasPrefix("start mission ") || norm.hasPrefix("run mission ") {
+            let goal = String(cleaned.dropFirst(14)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let msg = await startMissionEverywhere(goal: goal.isEmpty ? "ULTRON Diagnostics" : goal)
+            messages.append(UltronMessage(role: .assistant, content: msg, badge: "MISSION · DISPATCH"))
             if shouldSpeak { await speakReply(msg) } else { phase = .idle }
             return
         }
@@ -702,7 +985,21 @@ final class AppState: ObservableObject {
             return
         }
 
-        // 3. Graceful dataset fallback or exact Gemini diagnostic
+        // 3. True On-Device Offline Reasoning (Math, Unit Conversions, Memory RAG) + Dataset Fallback
+        if let localReasoned = dataset.tryOfflineReasoning(
+            cleaned,
+            memoryFacts: features.memoryFacts,
+            tutorLessons: features.tutorLessons
+        ) {
+            messages.append(UltronMessage(role: .assistant, content: localReasoned.reply, badge: localReasoned.source))
+            if shouldSpeak {
+                await speakReply(localReasoned.reply)
+            } else {
+                phase = .idle
+            }
+            return
+        }
+
         if let fallbackHit = dataset.tryReply(cleaned, routeState: routeState, operatorName: settings.operatorName, forceFallback: true) {
             messages.append(UltronMessage(role: .assistant, content: fallbackHit.reply, badge: fallbackHit.source))
             if shouldSpeak {
@@ -834,13 +1131,17 @@ struct UltronIOSApp: App {
                     if newPhase == .active {
                         appState.applyIdleTimerPolicy()
                         appState.refreshBatteryState()
-                        Task { await appState.refreshStatus() }
+                        Task {
+                            await appState.connectDirectLinkAndLiveLocation()
+                            await appState.refreshStatus()
+                        }
                     } else {
                         appState.restoreBrightness()
                     }
                 }
                 .task {
                     appState.applyIdleTimerPolicy()
+                    await appState.connectDirectLinkAndLiveLocation()
                     await appState.refreshStatus()
                 }
         }

@@ -392,9 +392,17 @@ struct UltronLiveActivityWidget: Widget {
                     Text("U.L.T.R.O.N · \(context.state.status)")
                         .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                         .foregroundColor(gold)
-                    Text("\(context.state.routeLabel) · \(context.state.pcOnline ? "PC Linked" : "iPhone 15")")
-                        .font(.system(size: 11))
-                        .foregroundColor(.white.opacity(0.78))
+                    if !context.state.missionTitle.isEmpty {
+                        Text("\(context.state.missionTitle) (\(context.state.missionProgress)%)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(crimson)
+                        ProgressView(value: Double(min(100, max(0, context.state.missionProgress))), total: 100.0)
+                            .tint(gold)
+                    } else {
+                        Text("\(context.state.routeLabel) · \(context.state.pcOnline ? "PC Linked" : "iPhone 15")")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.78))
+                    }
                 }
 
                 Spacer()
@@ -433,14 +441,24 @@ struct UltronLiveActivityWidget: Widget {
                         .foregroundColor(crimson)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack {
-                        Text("\(context.state.status) · \(context.state.routeLabel)")
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(
+                                !context.state.missionTitle.isEmpty
+                                    ? "\(context.state.missionTitle) · \(context.state.missionProgress)%"
+                                    : "\(context.state.status) · \(context.state.routeLabel)"
+                            )
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundColor(.white.opacity(0.9))
-                        Spacer()
-                        Label("Tap to Assist", systemImage: "mic.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(gold)
+                            Spacer()
+                            Label("Assist", systemImage: "mic.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(gold)
+                        }
+                        if !context.state.missionTitle.isEmpty {
+                            ProgressView(value: Double(min(100, max(0, context.state.missionProgress))), total: 100.0)
+                                .tint(gold)
+                        }
                     }
                     .padding(.top, 4)
                 }

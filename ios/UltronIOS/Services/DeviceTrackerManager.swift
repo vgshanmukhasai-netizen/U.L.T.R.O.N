@@ -10,7 +10,8 @@ final class DeviceTrackerManager: NSObject, ObservableObject, CLLocationManagerD
     @Published var distanceMeters: Double?
     @Published var lastSyncAt: Date?
     @Published var isSyncing: Bool = false
-    @Published var statusText: String = "Tap Sync Now to link GPS between iPhone 15 & PC"
+    @Published var liveTrackingActive: Bool = false
+    @Published var statusText: String = "Direct Link standby"
     @Published var authorizationStatus: CLAuthorizationStatus
 
     private let locationManager = CLLocationManager()
@@ -18,6 +19,7 @@ final class DeviceTrackerManager: NSObject, ObservableObject, CLLocationManagerD
     private var lastCoordinates: CLLocation?
     private var lastAddress: String = ""
     private var locationContinuation: CheckedContinuation<CLLocation?, Never>?
+    private var liveLocationHandler: ((CLLocation, String) -> Void)?
 
     private let cacheKeyLaptop = "ultron_cached_laptop_device"
     private let cacheKeyPhone = "ultron_cached_phone_device"
@@ -232,6 +234,45 @@ final class DeviceTrackerManager: NSObject, ObservableObject, CLLocationManagerD
         return true
     }
 
+    func startLiveTracking(onLocationUpdate: @escaping (CLLocation, String) -> Void) {
+        self.liveLocationHandler = onLocationUpdate
+        requestLocationPermissionIfNeeded()
+        let status = locationManager.authorizationStatus
+        guard status == .authorizedWhenInUse || status == .authorizedAlways else { return }
+        locationManager.distanceFilter = 25
+        locationManager.pausesLocationUpdatesAutomatically = true
+        locationManager.startUpdatingLocation()
+        liveTrackingActive = true
+        if let loc = locationManager.location ?? lastCoordinates {
+            onLocationUpdate(loc, lastAddress)
+        }
+    }
+
+    func stopLiveTracking() {
+        locationManager.stopUpdatingLocation()
+        liveTrackingActive = false
+        liveLocationHandler = nil
+    }
+
+    func applyDirectSnapshot(_ snap: DeviceRegistrySnapshot) {
+        if let laptop = snap.laptop {
+            laptopDevice = laptop
+        }
+        if let mobile = snap.primary_mobile {
+            phoneDevice = mobile
+        }
+        if let d = snap.distance_meters {
+            distanceMeters = d
+        } else {
+            recomputeDistance()
+        }
+        lastSyncAt = Date()
+        statusText = laptopDevice != nil
+            ? "Direct Live · \(laptopDevice!.name)"
+            : "Direct Live · Updated"
+        saveCachedDevices()
+    }
+
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
         Task { @MainActor [weak self] in
@@ -245,6 +286,8 @@ final class DeviceTrackerManager: NSObject, ObservableObject, CLLocationManagerD
             guard let self else { return }
             if let latest {
                 self.lastCoordinates = latest
+                let addr = await self.reverseGeocodeIfNeeded(latest)
+                self.liveLocationHandler?(latest, addr)
             }
             if let cont = self.locationContinuation {
                 self.locationContinuation = nil

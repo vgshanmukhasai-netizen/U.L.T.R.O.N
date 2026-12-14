@@ -40,7 +40,9 @@ from core.action_predictor import ActionPredictor, is_safe_for_auto_execution
 from core.autonomous_tasks import AutonomousManager
 from core.brain import ChatMessage, ProviderPreference, UltronBrain
 from core.comms_hub import CommsHub
+from core.continuity_engine import ContinuityEngine
 from core.device_tracker import DeviceTracker
+from core.direct_link import DirectDiscoveryBeacon
 from core.events import Event, EventBus, EventType
 from core.google_workspace import GoogleWorkspaceService, update_env_file
 from core.instant_dataset import InstantDatasetEngine
@@ -338,6 +340,45 @@ class CommsReadRequest(BaseModel):
     kind: str | None = None
 
 
+class ClipboardPushRequest(BaseModel):
+    text: str
+    source: str = "pc"
+    kind: str = "text"
+    title: str = ""
+
+
+class TunnelConfigRequest(BaseModel):
+    remote_url: str | None = None
+    provider: str | None = None
+    enabled: bool | None = None
+
+
+class ProximityConfigRequest(BaseModel):
+    enabled: bool | None = None
+    away_distance_meters: float | None = None
+
+
+class ProtocolActivateRequest(BaseModel):
+    protocol_id: str
+    source: str = "pc"
+
+
+class MissionStartRequest(BaseModel):
+    goal: str
+    preset: str = "custom"
+    steps: list[str] = Field(default_factory=list)
+    source: str = "iphone"
+    step_delay_sec: float = 0.25
+
+
+class VoicemailNoteRequest(BaseModel):
+    caller: str = "Caller"
+    phone: str = ""
+    note: str
+    duration_seconds: int = 0
+    source: str = "iphone_voicemail"
+
+
 def _default_agents() -> list[dict[str, Any]]:
     return [
         {
@@ -470,6 +511,15 @@ class UltronService:
         self.tutor_engine = TutorEngine(curriculum_path=data_root / "ultron_curriculum.json")
         if hasattr(self.brain, "set_tutor_engine"):
             self.brain.set_tutor_engine(self.tutor_engine)
+        self.continuity = ContinuityEngine(
+            storage_path=data_root / "continuity_state.json",
+            on_lock_pc=self.controller.lock_screen,
+            on_pause_media=lambda: self.controller.media_control("play_pause"),
+            on_switch_personality=self.set_personality,
+            on_mission_update=lambda m: self.broadcast({"type": "mission_update", "mission": m}),
+            on_protocol_activated=lambda p: self.broadcast({"type": "protocol_update", "protocol": p}),
+            allow_os_clipboard=start_warmup,
+        )
         self.autonomous_manager = AutonomousManager(
             store_path=tasks_path,
             on_notify=self._handle_autonomous_notification,
@@ -523,7 +573,14 @@ class UltronService:
         self._mobile_messages: deque[dict[str, Any]] = deque(maxlen=30)
         self._pending_approvals: dict[str, dict[str, Any]] = {}
         self._ws_clients: set[WebSocket] = set()
+        self._direct_clients: set[WebSocket] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
+        self.direct_beacon = DirectDiscoveryBeacon(
+            http_port=int(getattr(self.settings, "ultron_api_port", 8765) or 8765),
+            lan_ip_provider=_get_local_lan_ip,
+        )
+        if start_warmup and self.settings.ultron_mobile_lan_enabled:
+            self.direct_beacon.start()
 
         self._on_summon: Callable[[], None] | None = None
         self._on_window_action: Callable[[str], Any] | None = None
@@ -1712,6 +1769,96 @@ class UltronService:
             self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg, "activity": self.comms_hub.get_activity()}
 
+        if norm_cmd in {"show voicemails", "voicemail notes", "caller notes", "read voicemails"}:
+            self.broadcast({"type": "navigate", "page": "comms"})
+            reply_text = self.comms_hub.format_voicemail_summary(limit=8)
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "VOICEMAIL · DATABASE",
+                "provider": "comms",
+                "model": "voicemail-db",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {
+                "ok": True,
+                "user": user_msg,
+                "assistant": assistant_msg,
+                "voicemails": self.comms_hub.list_voicemail_notes(limit=20),
+            }
+
+        protocol_aliases = {
+            "activate deep work protocol": "deep_work",
+            "deep work protocol": "deep_work",
+            "deep work mode": "deep_work",
+            "activate study protocol": "exam_study",
+            "activate exam protocol": "exam_study",
+            "exam study protocol": "exam_study",
+            "activate overdrive protocol": "overdrive",
+            "overdrive protocol": "overdrive",
+            "activate night standby": "night_standby",
+            "night standby protocol": "night_standby",
+        }
+        if norm_cmd in protocol_aliases:
+            proto = self.continuity.activate_protocol(protocol_aliases[norm_cmd], source=source)
+            self.broadcast({"type": "navigate", "page": "continuity"})
+            self.emit_neural_pulse("ultron_core", "os_control", f"Protocol: {proto['short_label']}", "execution", 1.2)
+            reply_text = f"Activated **{proto['name']}**, Shannu. {proto['tagline']}"
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": f"PROTOCOL · {proto['short_label']}",
+                "provider": "continuity",
+                "model": proto["id"],
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "protocol": proto}
+
+        if norm_cmd.startswith("start mission ") or norm_cmd.startswith("run mission "):
+            goal_text = cleaned.split(" ", 2)[2].strip() if len(cleaned.split(" ", 2)) >= 3 else "System Diagnostics"
+            mission = self.continuity.start_mission(goal=goal_text, preset="custom", source=source)
+            self.broadcast({"type": "navigate", "page": "continuity"})
+            self.emit_neural_pulse("action_agent", "autonomous_tasks", f"Mission started: {mission['goal'][:40]}", "execution", 1.2)
+            reply_text = f"Autonomous background mission started, Shannu: **{mission['goal']}** ({mission['total_steps']} steps)."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "MISSION · RUNNING",
+                "provider": "continuity",
+                "model": mission["id"],
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "mission": mission}
+
+        if norm_cmd in {"show clipboard", "shared clipboard", "neural clipboard", "universal clipboard"}:
+            latest_clip = self.continuity.get_latest_clipboard()
+            reply_text = (
+                f"Latest Universal Neural Clipboard item ({latest_clip['source'].upper()}): {latest_clip['text']}"
+                if latest_clip
+                else "Universal Neural Clipboard is empty right now, Shannu."
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "CLIPBOARD · SYNC",
+                "provider": "continuity",
+                "model": "neural-clipboard",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "clipboard": latest_clip}
+
         if norm_cmd in {"run tutor audit", "tutor audit", "grade ultron", "check ultron mastery"}:
             audit = self.tutor_engine.run_mastery_audit(self)
             recs = "\n".join(f"- {r}" for r in audit.recommendations)
@@ -2366,6 +2513,12 @@ class UltronService:
             "google": self.google_workspace.get_status(),
             "devices": self.device_tracker.get_summary(),
             "comms": self.comms_hub.get_summary(),
+            "continuity": {
+                "active_protocol": self.continuity.get_active_protocol(),
+                "active_mission": self.continuity.get_active_mission(),
+                "tunnel_enabled": bool(self.continuity.get_tunnel_status().get("enabled")),
+                "clipboard_count": len(self.continuity.get_clipboard(limit=50)),
+            },
             "predictor": {
                 "predictions": preds,
                 "metrics": self.action_predictor.get_metrics(),
@@ -2839,6 +2992,53 @@ class UltronService:
         self.record_activity("Laptop locator beacon activated", "system")
         return {"ok": True, "device_id": "windows-laptop", "spoken": spoken_text}
 
+    def push_to_direct_clients(self, payload: dict[str, Any]) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed() or not self._direct_clients:
+            return
+
+        async def _send_direct() -> None:
+            stale: list[WebSocket] = []
+            for ws in list(self._direct_clients):
+                try:
+                    await ws.send_json(payload)
+                except Exception:
+                    stale.append(ws)
+            for ws in stale:
+                self._direct_clients.discard(ws)
+
+        try:
+            running = asyncio.get_running_loop()
+            if running is loop:
+                loop.create_task(_send_direct())
+                return
+        except RuntimeError:
+            pass
+        asyncio.run_coroutine_threadsafe(_send_direct(), loop)
+
+    def save_voicemail_to_db(
+        self,
+        caller: str,
+        phone: str = "",
+        note: str = "",
+        duration_seconds: int = 0,
+        source: str = "iphone_voicemail",
+    ) -> dict[str, Any]:
+        entry = self.comms_hub.save_voicemail_note(
+            caller=caller,
+            phone=phone,
+            note=note,
+            duration_seconds=duration_seconds,
+            source=source,
+        )
+        if note.strip():
+            self.memory_store.add_fact(f"Voicemail note from {entry['title']}: {note.strip()[:220]}")
+        activity = self.comms_hub.get_activity()
+        self.record_activity(f"Voicemail note saved from {entry['title']}", "system")
+        self.broadcast({"type": "comms_update", "activity": activity})
+        self.push_to_direct_clients({"type": "voicemail_saved", "entry": entry, "activity": activity})
+        return entry
+
     def execute_device_command(self, target_device_id: str, action: str, message: str = "") -> dict[str, Any]:
         """Execute a tracking/locator command on the Windows laptop or queue one for the paired iPhone."""
         target = (target_device_id or "windows-laptop").strip()
@@ -2860,13 +3060,16 @@ class UltronService:
         else:
             cmd = self.device_tracker.queue_command(target_device_id=target, action=act, message=message)
             self.record_activity(f"Queued '{act}' command for {target}", "system")
+            self.push_to_direct_clients({"type": "remote_command", "command": cmd})
             result_payload = {"ok": True, "action": act, "queued": True, "command": cmd}
 
         registry = self.device_tracker.get_registry(refresh_laptop=False, active_window=win)
         self.broadcast({"type": "device_update", "registry": registry})
+        self.push_to_direct_clients({"type": "device_live_update", "registry": registry})
         return {**result_payload, "registry": registry}
 
     def shutdown(self) -> None:
+        self.direct_beacon.stop()
         self.screen_watcher.stop()
         self.autonomous_manager.stop()
         self.wake_listener.stop()
@@ -3447,6 +3650,11 @@ def create_app(
         if not payload.get("local_ip") and request.client:
             payload["local_ip"] = request.client.host
         res = await asyncio.to_thread(svc.device_tracker.checkin_device, payload)
+        proximity = await asyncio.to_thread(
+            svc.continuity.evaluate_proximity,
+            res.get("distance_meters"),
+            req.name,
+        )
         svc.emit_neural_pulse(
             "ultron_core",
             "os_control",
@@ -3456,14 +3664,19 @@ def create_app(
         )
         registry = await asyncio.to_thread(svc.device_tracker.get_registry, False)
         svc.broadcast({"type": "device_update", "registry": registry})
-        return {**res, "registry": registry}
+        return {**res, "registry": registry, "proximity": proximity}
 
     @app.post("/api/devices/refresh-laptop")
     async def api_devices_refresh_laptop() -> dict[str, Any]:
         win = str(svc.screen_watcher.get_status().get("active_window") or "")
         registry = await asyncio.to_thread(svc.device_tracker.get_registry, True, win)
         svc.broadcast({"type": "device_update", "registry": registry})
+        svc.push_to_direct_clients({"type": "device_live_update", "registry": registry})
         return {"ok": True, "registry": registry}
+
+    @app.get("/api/direct/info")
+    async def api_direct_info() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.direct_beacon.get_status, len(svc._direct_clients))
 
     @app.post("/api/devices/ring")
     async def api_devices_ring(req: DeviceRingRequest) -> dict[str, Any]:
@@ -3485,6 +3698,23 @@ def create_app(
     @app.get("/api/comms/activity")
     async def api_comms_activity(kind: str | None = None, limit: int = 40) -> dict[str, Any]:
         return await asyncio.to_thread(svc.comms_hub.get_activity, kind, limit)
+
+    @app.get("/api/comms/voicemails")
+    async def api_comms_voicemails(limit: int = 50) -> dict[str, Any]:
+        notes = await asyncio.to_thread(svc.comms_hub.list_voicemail_notes, limit)
+        return {"voicemails": notes, "summary": svc.comms_hub.get_summary()}
+
+    @app.post("/api/comms/voicemails")
+    async def api_comms_save_voicemail(req: VoicemailNoteRequest) -> dict[str, Any]:
+        entry = await asyncio.to_thread(
+            svc.save_voicemail_to_db,
+            req.caller,
+            req.phone,
+            req.note,
+            req.duration_seconds,
+            req.source,
+        )
+        return {"ok": True, "entry": entry, "activity": svc.comms_hub.get_activity()}
 
     @app.post("/api/comms/whatsapp")
     async def api_comms_log_whatsapp(req: CommsWhatsappRequest) -> dict[str, Any]:
@@ -3547,6 +3777,95 @@ def create_app(
         activity = await asyncio.to_thread(svc.comms_hub.get_activity)
         svc.broadcast({"type": "comms_update", "activity": activity})
         return {"ok": True, "activity": activity}
+
+    @app.get("/api/continuity/status")
+    async def api_continuity_status() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.continuity.get_status_snapshot)
+
+    @app.get("/api/continuity/clipboard")
+    async def api_continuity_clipboard_list(limit: int = 20) -> dict[str, Any]:
+        items = await asyncio.to_thread(svc.continuity.get_clipboard, limit)
+        return {"items": items, "latest": items[0] if items else None}
+
+    @app.post("/api/continuity/clipboard")
+    async def api_continuity_clipboard_push(req: ClipboardPushRequest) -> dict[str, Any]:
+        try:
+            entry = await asyncio.to_thread(
+                svc.continuity.push_clipboard,
+                req.text,
+                req.source,
+                req.kind,
+                req.title,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        items = await asyncio.to_thread(svc.continuity.get_clipboard, 20)
+        svc.record_activity(f"Neural Clipboard synced from {entry['source'].upper()}", "system")
+        svc.broadcast({"type": "clipboard_update", "latest": entry, "items": items})
+        return {"ok": True, "entry": entry, "items": items}
+
+    @app.post("/api/continuity/tunnel")
+    async def api_continuity_tunnel(req: TunnelConfigRequest) -> dict[str, Any]:
+        tunnel = await asyncio.to_thread(
+            svc.continuity.configure_tunnel,
+            req.remote_url,
+            req.provider,
+            req.enabled,
+        )
+        return {"ok": True, "tunnel": tunnel}
+
+    @app.post("/api/continuity/proximity")
+    async def api_continuity_proximity(req: ProximityConfigRequest) -> dict[str, Any]:
+        proximity = await asyncio.to_thread(
+            svc.continuity.configure_proximity,
+            req.enabled,
+            req.away_distance_meters,
+        )
+        return {"ok": True, "proximity": proximity}
+
+    @app.get("/api/protocols")
+    async def api_protocols_list() -> dict[str, Any]:
+        return {
+            "active": svc.continuity.get_active_protocol(),
+            "protocols": svc.continuity.list_protocols(),
+        }
+
+    @app.post("/api/protocols/activate")
+    async def api_protocols_activate(req: ProtocolActivateRequest) -> dict[str, Any]:
+        try:
+            proto = await asyncio.to_thread(svc.continuity.activate_protocol, req.protocol_id, req.source)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        svc.record_activity(f"Activated {proto['name']}", "system")
+        return {"ok": True, "protocol": proto}
+
+    @app.get("/api/missions")
+    async def api_missions_list(limit: int = 20) -> dict[str, Any]:
+        return {
+            "active": svc.continuity.get_active_mission(),
+            "missions": await asyncio.to_thread(svc.continuity.list_missions, limit),
+        }
+
+    @app.post("/api/missions/start")
+    async def api_missions_start(req: MissionStartRequest) -> dict[str, Any]:
+        mission = await asyncio.to_thread(
+            svc.continuity.start_mission,
+            req.goal,
+            req.preset,
+            req.steps,
+            req.source,
+            None,
+            req.step_delay_sec,
+        )
+        svc.record_activity(f"Mission started: {mission['goal'][:48]}", "automation")
+        return {"ok": True, "mission": mission}
+
+    @app.post("/api/missions/{mission_id}/cancel")
+    async def api_missions_cancel(mission_id: str) -> dict[str, Any]:
+        ok = await asyncio.to_thread(svc.continuity.cancel_mission, mission_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Mission not found")
+        return {"ok": True}
 
     @app.post("/api/research")
     async def api_research(req: ResearchRequest) -> dict[str, Any]:
@@ -3653,6 +3972,90 @@ def create_app(
             pass
         finally:
             svc._ws_clients.discard(websocket)
+
+    @app.websocket("/ws/direct")
+    async def ws_direct_endpoint(websocket: WebSocket) -> None:
+        client_host = websocket.client.host if websocket.client else "127.0.0.1"
+        expected_token = (svc.settings.ultron_mobile_token or "").strip()
+        if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"} and expected_token:
+            supplied = (
+                websocket.headers.get("X-ULTRON-Token")
+                or websocket.query_params.get("token")
+                or ""
+            ).strip()
+            if not supplied or not hmac.compare_digest(supplied, expected_token):
+                await websocket.close(code=4401)
+                return
+
+        await websocket.accept()
+        svc._direct_clients.add(websocket)
+        try:
+            win = str(svc.screen_watcher.get_status().get("active_window") or "")
+            await websocket.send_json(
+                {
+                    "type": "direct_hello",
+                    "registry": await asyncio.to_thread(svc.device_tracker.get_registry, False, win),
+                    "continuity": await asyncio.to_thread(svc.continuity.get_status_snapshot),
+                    "voicemails": await asyncio.to_thread(svc.comms_hub.list_voicemail_notes, 15),
+                }
+            )
+            while True:
+                msg = await websocket.receive_json()
+                if not isinstance(msg, dict):
+                    continue
+                mtype = str(msg.get("type") or "").strip().lower()
+                if mtype == "ping":
+                    await websocket.send_json({"type": "pong", "ts": msg.get("ts")})
+                elif mtype == "location_push":
+                    payload = {
+                        "device_id": str(msg.get("device_id") or "iphone-15-shannu"),
+                        "name": str(msg.get("name") or "Shannu's iPhone 15"),
+                        "platform": "ios",
+                        "lat": msg.get("lat"),
+                        "lon": msg.get("lon"),
+                        "accuracy_m": msg.get("accuracy_m"),
+                        "address": str(msg.get("address") or ""),
+                        "location_source": "Direct P2P GPS",
+                        "battery_percent": msg.get("battery_percent"),
+                        "is_charging": msg.get("is_charging"),
+                        "network_name": str(msg.get("network_name") or "Direct Link"),
+                        "status": "online",
+                    }
+                    res = await asyncio.to_thread(svc.device_tracker.checkin_device, payload)
+                    prox = await asyncio.to_thread(
+                        svc.continuity.evaluate_proximity,
+                        res.get("distance_meters"),
+                        payload["name"],
+                    )
+                    reg = await asyncio.to_thread(svc.device_tracker.get_registry, False)
+                    svc.broadcast({"type": "device_update", "registry": reg})
+                    await websocket.send_json({"type": "device_live_update", "registry": reg, "proximity": prox})
+                elif mtype == "voicemail_note":
+                    entry = await asyncio.to_thread(
+                        svc.save_voicemail_to_db,
+                        str(msg.get("caller") or "Caller"),
+                        str(msg.get("phone") or ""),
+                        str(msg.get("note") or ""),
+                        int(msg.get("duration_seconds") or 0),
+                        str(msg.get("source") or "iphone_voicemail"),
+                    )
+                    await websocket.send_json({"type": "voicemail_saved", "entry": entry})
+                elif mtype == "clipboard_push":
+                    text_val = str(msg.get("text") or "").strip()
+                    if text_val:
+                        clip_entry = await asyncio.to_thread(svc.continuity.push_clipboard, text_val, "iphone")
+                        items = await asyncio.to_thread(svc.continuity.get_clipboard, 20)
+                        svc.broadcast({"type": "clipboard_update", "latest": clip_entry, "items": items})
+                        await websocket.send_json({"type": "clipboard_ack", "entry": clip_entry})
+                elif mtype == "chat":
+                    text_val = str(msg.get("text") or "").strip()
+                    if text_val:
+                        chat_res = await asyncio.to_thread(svc.process_command, text_val, None, None, None, "iphone")
+                        await websocket.send_json({"type": "chat_reply", "assistant": chat_res.get("assistant")})
+        except WebSocketDisconnect:
+            pass
+        finally:
+            svc._direct_clients.discard(websocket)
 
     assets_dir = ui_dist / "assets"
     if assets_dir.exists():

@@ -60,6 +60,8 @@
 	<string>ULTRON uses your iPhone location to sync live distance and bidirectional device tracking between your iPhone 15 and Windows laptop.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>ULTRON saves matching pure OLED black Home Screen and Lock Screen wallpapers to your Photos library.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>ULTRON uses Face ID to authorize high-privilege remote PC commands such as locking or sleeping your Windows laptop.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
