@@ -9,6 +9,126 @@ struct RadialSlot: Identifiable {
     let action: () -> Void
 }
 
+private struct DialStaticRingsView: View, Equatable {
+    let ecoActive: Bool
+    let isListening: Bool
+
+    static func == (lhs: DialStaticRingsView, rhs: DialStaticRingsView) -> Bool {
+        lhs.ecoActive == rhs.ecoActive && lhs.isListening == rhs.isListening
+    }
+
+    var body: some View {
+        ZStack {
+            // Soft core ambient glow
+            Circle()
+                .fill(
+                    RadialGradient(
+                        gradient: Gradient(colors: [
+                            (isListening ? UltronTheme.crimson : UltronTheme.gold).opacity(ecoActive ? 0.08 : 0.24),
+                            UltronTheme.crimson.opacity(ecoActive ? 0.03 : 0.10),
+                            Color.clear,
+                        ]),
+                        center: .center,
+                        startRadius: 20,
+                        endRadius: 170
+                    )
+                )
+                .frame(width: 340, height: 340)
+
+            // Outer segmented dashed gold arc
+            Circle()
+                .trim(from: 0.06, to: 0.94)
+                .stroke(
+                    UltronTheme.gold.opacity(ecoActive ? 0.24 : 0.55),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [8, 10])
+                )
+                .frame(width: 318, height: 318)
+
+            // Top crimson cardinal halo arc
+            Circle()
+                .trim(from: 0.64, to: 0.86)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.clear, UltronTheme.crimsonBright, Color.clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    style: StrokeStyle(lineWidth: 4.0, lineCap: .round)
+                )
+                .frame(width: 326, height: 326)
+
+            // Outer orbital band holding the 6 radial quick buttons
+            Circle()
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            UltronTheme.gold.opacity(ecoActive ? 0.12 : 0.30),
+                            UltronTheme.crimson.opacity(ecoActive ? 0.08 : 0.22),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 46
+                )
+                .frame(width: 248, height: 248)
+
+            // Outer & Inner ring crisp borders
+            Circle()
+                .stroke(UltronTheme.goldBright.opacity(ecoActive ? 0.24 : 0.65), lineWidth: 1.5)
+                .frame(width: 294, height: 294)
+
+            Circle()
+                .stroke(UltronTheme.gold.opacity(ecoActive ? 0.22 : 0.60), lineWidth: 1.5)
+                .frame(width: 202, height: 202)
+
+            // 60-tick precision dial ring rendered once into cached Metal texture
+            Canvas { ctx, size in
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                let outerR: CGFloat = 97.0
+                for tick in 0..<60 {
+                    let angle = (Double(tick) * 6.0 - 90.0) * .pi / 180.0
+                    let major = (tick % 5 == 0)
+                    let len: CGFloat = major ? 9.0 : 4.5
+                    let innerR = outerR - len
+                    var p = Path()
+                    p.move(to: CGPoint(x: center.x + cos(angle) * innerR, y: center.y + sin(angle) * innerR))
+                    p.addLine(to: CGPoint(x: center.x + cos(angle) * outerR, y: center.y + sin(angle) * outerR))
+                    ctx.stroke(
+                        p,
+                        with: .color(major ? UltronTheme.goldBright : UltronTheme.gold.opacity(0.42)),
+                        lineWidth: major ? 1.8 : 1.0
+                    )
+                }
+            }
+            .frame(width: 210, height: 210)
+            .opacity(ecoActive ? 0.40 : 0.95)
+
+            // Diagonal crimson pointer beam toward voice mic
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [UltronTheme.crimsonBright.opacity(0.0), UltronTheme.crimsonBright],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(width: 72, height: 2.2)
+                .offset(x: 68)
+                .rotationEffect(.degrees(35))
+                .opacity(ecoActive ? 0.35 : 0.95)
+
+            // Top crimson diamond indicator
+            Image(systemName: "arrowtriangle.up.fill")
+                .font(.system(size: 11))
+                .foregroundColor(UltronTheme.crimsonBright)
+                .offset(y: -104)
+        }
+        .frame(width: 340, height: 340)
+        .drawingGroup()
+        .allowsHitTesting(false)
+    }
+}
+
 struct UltronCoreDialView: View {
     let phase: AssistantPhase
     let audioLevel: Double
@@ -37,134 +157,16 @@ struct UltronCoreDialView: View {
     }()
 
     private var activityScale: CGFloat {
-        switch phase {
-        case .listening:
-            return 1.0 + CGFloat(min(0.06, audioLevel * 0.06))
-        case .speaking:
-            return 1.02
-        case .thinking:
-            return 1.01
-        default:
-            return 1.0
-        }
+        guard phase == .listening else { return 1.0 }
+        return 1.0 + CGFloat(min(0.05, audioLevel * 0.05))
     }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60.0)) { timeline in
             let now = timeline.date
             ZStack {
-                // Soft core ambient glow (zero blur shadows, pure radial gradient)
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            gradient: Gradient(colors: [
-                                (phase == .listening ? UltronTheme.crimson : UltronTheme.gold).opacity(ecoActive ? 0.08 : 0.24),
-                                UltronTheme.crimson.opacity(ecoActive ? 0.03 : 0.10),
-                                Color.clear,
-                            ]),
-                            center: .center,
-                            startRadius: 20,
-                            endRadius: 170
-                        )
-                    )
-                    .frame(width: 340, height: 340)
-                    .allowsHitTesting(false)
-
-                // Outer segmented dashed gold arc (static for zero heat)
-                Circle()
-                    .trim(from: 0.06, to: 0.94)
-                    .stroke(
-                        UltronTheme.gold.opacity(ecoActive ? 0.24 : 0.55),
-                        style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [8, 10])
-                    )
-                    .frame(width: 318, height: 318)
-                    .allowsHitTesting(false)
-
-                // Top crimson cardinal halo arc
-                Circle()
-                    .trim(from: 0.64, to: 0.86)
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color.clear, UltronTheme.crimsonBright, Color.clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        style: StrokeStyle(lineWidth: 4.0, lineCap: .round)
-                    )
-                    .frame(width: 326, height: 326)
-                    .allowsHitTesting(false)
-
-                // Translucent outer orbital band holding the 6 radial quick buttons
-                Circle()
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                UltronTheme.gold.opacity(ecoActive ? 0.12 : 0.30),
-                                UltronTheme.crimson.opacity(ecoActive ? 0.08 : 0.22),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 46
-                    )
-                    .frame(width: 248, height: 248)
-                    .allowsHitTesting(false)
-
-                // Outer & Inner ring crisp borders
-                Circle()
-                    .stroke(UltronTheme.goldBright.opacity(ecoActive ? 0.24 : 0.65), lineWidth: 1.5)
-                    .frame(width: 294, height: 294)
-                    .allowsHitTesting(false)
-
-                Circle()
-                    .stroke(UltronTheme.gold.opacity(ecoActive ? 0.22 : 0.60), lineWidth: 1.5)
-                    .frame(width: 202, height: 202)
-                    .allowsHitTesting(false)
-
-                // 60-tick precision dial ring rendered in one lightweight static Canvas
-                Canvas { ctx, size in
-                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                    let outerR: CGFloat = 97.0
-                    for tick in 0..<60 {
-                        let angle = (Double(tick) * 6.0 - 90.0) * .pi / 180.0
-                        let major = (tick % 5 == 0)
-                        let len: CGFloat = major ? 9.0 : 4.5
-                        let innerR = outerR - len
-                        var p = Path()
-                        p.move(to: CGPoint(x: center.x + cos(angle) * innerR, y: center.y + sin(angle) * innerR))
-                        p.addLine(to: CGPoint(x: center.x + cos(angle) * outerR, y: center.y + sin(angle) * outerR))
-                        ctx.stroke(
-                            p,
-                            with: .color(major ? UltronTheme.goldBright : UltronTheme.gold.opacity(0.42)),
-                            lineWidth: major ? 1.8 : 1.0
-                        )
-                    }
-                }
-                .frame(width: 210, height: 210)
-                .opacity(ecoActive ? 0.40 : 0.95)
-                .allowsHitTesting(false)
-
-                // Diagonal crimson pointer beam toward voice mic (matching 4 o'clock pointer)
-                Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [UltronTheme.crimsonBright.opacity(0.0), UltronTheme.crimsonBright],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: 72, height: 2.2)
-                    .offset(x: 68)
-                    .rotationEffect(.degrees(35))
-                    .opacity(ecoActive ? 0.35 : 0.95)
-                    .allowsHitTesting(false)
-
-                // Top crimson diamond indicator
-                Image(systemName: "arrowtriangle.up.fill")
-                    .font(.system(size: 11))
-                    .foregroundColor(UltronTheme.crimsonBright)
-                    .offset(y: -104)
-                    .allowsHitTesting(false)
+                DialStaticRingsView(ecoActive: ecoActive, isListening: phase == .listening)
+                    .equatable()
 
                 // 6 radial touch buttons inside the orbital band (46x46 hit targets)
                 ForEach(slots) { slot in

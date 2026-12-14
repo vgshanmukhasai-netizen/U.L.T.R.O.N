@@ -74,7 +74,7 @@ def _resolve_disk_usage(preferred_path: str) -> psutil._common.sdiskusage:
 
 def _check_internet_cached() -> bool:
     now = time.monotonic()
-    if (now - float(_probe_cache["net_ts"])) < 10.0:
+    if (now - float(_probe_cache["net_ts"])) < 30.0:
         return bool(_probe_cache["internet"])
     connected = False
     try:
@@ -89,7 +89,7 @@ def _check_internet_cached() -> bool:
 
 def _probe_gpu_cached() -> tuple[float | None, str | None]:
     now = time.monotonic()
-    if (now - float(_probe_cache["gpu_ts"])) < 10.0:
+    if (now - float(_probe_cache["gpu_ts"])) < 30.0:
         return _probe_cache["gpu_percent"], _probe_cache["gpu_name"]  # type: ignore[return-value]
 
     gpu_percent: float | None = None
@@ -121,7 +121,7 @@ def _probe_gpu_cached() -> tuple[float | None, str | None]:
 
 def get_system_snapshot(disk_path: str = "D:\\") -> SystemSnapshot:
     """Collect live CPU, RAM, disk, battery, network, GPU, and OS uptime metrics."""
-    cpu_percent = float(psutil.cpu_percent(interval=0.1))
+    cpu_percent = float(psutil.cpu_percent(interval=None))
     cpu_cores = psutil.cpu_count(logical=True) or 1
 
     memory = psutil.virtual_memory()

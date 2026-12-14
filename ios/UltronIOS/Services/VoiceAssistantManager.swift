@@ -76,9 +76,16 @@ final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesiz
 
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
+            final class TapThrottle: @unchecked Sendable {
+                var lastEmitAt: TimeInterval = 0
+            }
+            let throttle = TapThrottle()
             inputNode.removeTap(onBus: 0)
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
                 req.append(buffer)
+                let nowTs = Date.timeIntervalSinceReferenceDate
+                guard (nowTs - throttle.lastEmitAt) >= 0.10 else { return }
+                throttle.lastEmitAt = nowTs
                 guard let channel = buffer.floatChannelData?[0] else { return }
                 let count = Int(buffer.frameLength)
                 guard count > 0 else { return }

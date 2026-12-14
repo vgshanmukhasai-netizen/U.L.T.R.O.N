@@ -10,6 +10,7 @@ final class CommsActivityManager: ObservableObject {
     @Published var isSyncing: Bool = false
 
     private let cacheKey = "ultron_comms_activity_v1"
+    private static let isoFormatter = ISO8601DateFormatter()
 
     init() {
         loadCache()
@@ -65,7 +66,7 @@ final class CommsActivityManager: ObservableObject {
             status: status,
             source: source,
             read: status == "answered" || status == "outgoing",
-            timestamp: ISO8601DateFormatter().string(from: Date())
+            timestamp: Self.isoFormatter.string(from: Date())
         )
         entries.insert(entry, at: 0)
         saveCache()
@@ -91,7 +92,7 @@ final class CommsActivityManager: ObservableObject {
             status: direction == "outgoing" ? "sent" : "received",
             source: source,
             read: direction == "outgoing",
-            timestamp: ISO8601DateFormatter().string(from: Date())
+            timestamp: Self.isoFormatter.string(from: Date())
         )
         entries.insert(entry, at: 0)
         saveCache()

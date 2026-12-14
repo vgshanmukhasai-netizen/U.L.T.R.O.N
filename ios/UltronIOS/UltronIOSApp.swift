@@ -26,6 +26,8 @@ final class AppState: ObservableObject {
     @Published var showSettingsSheet: Bool = false
     @Published var showTrackerSheet: Bool = false
     @Published var showActivitySheet: Bool = false
+    @Published var showCommandCenterSheet: Bool = false
+    @Published var selectedFeatureModule: UltronFeatureModule = .launcher
     @Published var quickCommandPrompt: String = ""
 
     let client = UltronClient()
@@ -34,8 +36,12 @@ final class AppState: ObservableObject {
     let liveActivity = LiveActivityManager()
     let tracker = DeviceTrackerManager()
     let comms = CommsActivityManager()
+    let features = UltronFeatureStore()
 
     private var savedBrightness: CGFloat?
+    private var lastStatusRefreshAt: Date = .distantPast
+    private var lastVerifiedGeminiKey: String = ""
+    private var lastVerifiedGeminiModel: String = ""
 
     var ecoActive: Bool {
         isScreensaverDimmed || (settings.lowBatteryEcoMode && batteryPercent <= 25 && !isCharging) || ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -120,8 +126,15 @@ final class AppState: ObservableObject {
         }
     }
 
-    func refreshStatus() async {
-        if !settings.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !pcOnline {
+    func refreshStatus(force: Bool = false) async {
+        let now = Date()
+        if !force && now.timeIntervalSince(lastStatusRefreshAt) < 45.0 {
+            return
+        }
+        lastStatusRefreshAt = now
+
+        let trimmedKey = settings.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty && !pcOnline && trimmedKey != lastVerifiedGeminiKey {
             routeState = .warming
             activeModel = "WARMING API..."
         }
@@ -136,26 +149,37 @@ final class AppState: ObservableObject {
             activeModel = status.activeModel
             geminiError = ""
             syncLiveActivity()
-            await syncDeviceTracking()
-            await comms.syncWithPC(client: client, settings: settings)
             return
         }
 
-        let trimmedKey = settings.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
+            if !force && trimmedKey == lastVerifiedGeminiKey && !lastVerifiedGeminiModel.isEmpty {
+                routeState = .geminiReady
+                activeModel = lastVerifiedGeminiModel.uppercased()
+                geminiError = ""
+                syncLiveActivity()
+                return
+            }
+
             routeState = .warming
             activeModel = "VERIFYING GEMINI..."
             let verify = await client.verifyGeminiKey(settings: settings)
             if verify.ok {
+                lastVerifiedGeminiKey = trimmedKey
+                lastVerifiedGeminiModel = verify.model
                 routeState = .geminiReady
                 activeModel = verify.model.uppercased()
                 geminiError = ""
             } else {
+                lastVerifiedGeminiKey = ""
+                lastVerifiedGeminiModel = ""
                 routeState = .datasetOnly
                 activeModel = "INSTANT DATASET"
                 geminiError = verify.error ?? "Gemini verification failed"
             }
         } else {
+            lastVerifiedGeminiKey = ""
+            lastVerifiedGeminiModel = ""
             routeState = .datasetOnly
             activeModel = "INSTANT DATASET"
             geminiError = ""
@@ -166,12 +190,17 @@ final class AppState: ObservableObject {
     func verifyAndShiftToGemini() async -> GeminiVerifyResult {
         routeState = .warming
         activeModel = "VERIFYING GEMINI..."
+        let trimmedKey = settings.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let verify = await client.verifyGeminiKey(settings: settings)
         if verify.ok {
+            lastVerifiedGeminiKey = trimmedKey
+            lastVerifiedGeminiModel = verify.model
             routeState = .geminiReady
             activeModel = verify.model.uppercased()
             geminiError = ""
         } else {
+            lastVerifiedGeminiKey = ""
+            lastVerifiedGeminiModel = ""
             routeState = pcOnline ? .pcReady : .datasetOnly
             activeModel = pcOnline ? activeModel : "INSTANT DATASET"
             geminiError = verify.error ?? "Gemini verification failed."
@@ -290,6 +319,85 @@ final class AppState: ObservableObject {
         setScreensaverDimmed(false)
         let line = "ULTRON neural voice systems online, \(settings.operatorName). Loud and clear on your iPhone 15."
         await speakReply(line)
+    }
+
+    // MARK: - Full ULTRON OS Feature Parity Sync & Actions
+
+    func syncAllFeatureStoresFromPC() async {
+        guard pcOnline else { return }
+        async let memTask = client.fetchMemoryFromPC(settings: settings)
+        async let tutorTask = client.fetchTutorStatusFromPC(settings: settings)
+        async let tasksTask = client.fetchTasksFromPC(settings: settings)
+        async let briefingTask = client.fetchGoogleBriefingFromPC(settings: settings)
+        async let sysTask = client.fetchPCTelemetry(settings: settings)
+
+        let (pcFacts, (pcLessons, pcSkills), pcTasks, (pcEmails, pcEvents), pcSys) = await (memTask, tutorTask, tasksTask, briefingTask, sysTask)
+        for fact in pcFacts {
+            features.addMemoryFact(fact)
+        }
+        if !pcLessons.isEmpty {
+            features.tutorLessons = pcLessons
+        }
+        if !pcSkills.isEmpty {
+            features.tutorSkills = pcSkills
+        }
+        if !pcTasks.isEmpty {
+            features.tasks = pcTasks
+        }
+        features.emails = pcEmails
+        features.events = pcEvents
+        features.pcTelemetry = pcSys
+    }
+
+    func switchPersonality(_ id: String) {
+        let persona = UltronPersonality.byId(id)
+        settings.personalityId = persona.id
+        if pcOnline {
+            Task { _ = await client.setPersonalityOnPC(persona.id, settings: settings) }
+        }
+    }
+
+    func saveMemoryFactEverywhere(_ fact: String) async {
+        features.addMemoryFact(fact)
+        if pcOnline {
+            _ = await client.addMemoryFactToPC(fact, settings: settings)
+        }
+    }
+
+    func deleteMemoryFactEverywhere(_ keyword: String) async {
+        features.deleteMemoryFact(matching: keyword)
+        if pcOnline {
+            _ = await client.deleteMemoryFactFromPC(keyword, settings: settings)
+        }
+    }
+
+    func teachLessonEverywhere(title: String, rule: String) async {
+        features.addLesson(title: title, rule: rule)
+        if pcOnline {
+            _ = await client.addTutorLessonToPC(title: title, rule: rule, settings: settings)
+        }
+    }
+
+    func runMasteryAuditEverywhere() async {
+        if pcOnline, let pcReport = await client.runTutorAuditOnPC(settings: settings) {
+            features.auditReportText = pcReport
+        } else {
+            _ = features.computeLocalMasteryAudit()
+        }
+    }
+
+    func createTaskEverywhere(title: String, delayMinutes: Double) async {
+        _ = features.scheduleLocalReminder(title: title, delayMinutes: delayMinutes)
+        if pcOnline {
+            _ = await client.createTaskOnPC(title: title, delayMinutes: delayMinutes, settings: settings)
+        }
+    }
+
+    func deleteTaskEverywhere(_ id: String) async {
+        features.removeTask(id)
+        if pcOnline {
+            _ = await client.deleteTaskOnPC(id, settings: settings)
+        }
     }
 
     func toggleVoiceCapture() {
@@ -450,6 +558,96 @@ final class AppState: ObservableObject {
             return
         }
 
+        // Parity 1: Personality switching
+        if let persona = features.parsePersonalitySwitch(cleaned) {
+            switchPersonality(persona.id)
+            let reply = "Morphed neural core to \(persona.name), \(settings.operatorName). \(persona.tagline)"
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "PERSONALITY · \(persona.shortLabel)"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+
+        // Parity 2: Permanent Memory saving
+        if let fact = features.parseRememberFact(cleaned) {
+            await saveMemoryFactEverywhere(fact)
+            let reply = "Locked into permanent memory, \(settings.operatorName): \(fact)"
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "MEMORY · SAVED"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+
+        // Parity 3: Tutor Lesson teaching & Mastery Audit
+        if let (lTitle, lRule) = features.parseTeachLesson(cleaned) {
+            await teachLessonEverywhere(title: lTitle, rule: lRule)
+            let reply = "Taught and saved permanently, \(settings.operatorName): \(lRule)"
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "TUTOR · LEARNED"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+        if ["run tutor audit", "tutor audit", "grade ultron", "check ultron mastery"].contains(norm) {
+            await runMasteryAuditEverywhere()
+            let reply = features.auditReportText
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "TUTOR · AUDIT"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+
+        // Parity 4: Timed Reminders / Autonomous Tasks
+        if let (remTitle, mins) = features.parseReminderCommand(cleaned) {
+            await createTaskEverywhere(title: remTitle, delayMinutes: mins)
+            let reply = "Reminder set for \(Int(mins)) minutes, \(settings.operatorName): \(remTitle)"
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "TASK · SCHEDULED"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+
+        // Parity 5: Open any ULTRON OS Module directly by voice/text
+        let moduleRoutes: [String: UltronFeatureModule] = [
+            "open command center": .launcher,
+            "open suite": .launcher,
+            "open neural schema": .neural,
+            "show neural schema": .neural,
+            "open tutor": .tutor,
+            "open tutor studio": .tutor,
+            "open memory": .memory,
+            "open vision": .vision,
+            "open coding": .agents,
+            "open agents": .agents,
+            "open r&d": .rnd,
+            "open rnd": .rnd,
+            "open tasks": .tasks,
+            "open remote": .automation,
+            "open automation": .automation,
+            "check my gmail": .briefing,
+            "whats on my calendar": .briefing,
+            "what's on my calendar": .briefing,
+            "open monitor": .monitor,
+            "system monitor": .monitor,
+        ]
+        if let targetMod = moduleRoutes[norm] {
+            selectedFeatureModule = targetMod
+            showCommandCenterSheet = true
+            let reply = "Opening \(targetMod.rawValue) in ULTRON OS Suite, \(settings.operatorName)."
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "SUITE · \(targetMod.rawValue.uppercased())"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+
+        // Parity 6: Voice PC Remote Controls
+        let pcRemoteMap: [String: (String, String)] = [
+            "volume up on pc": ("volume_up", ""),
+            "volume down on pc": ("volume_down", ""),
+            "mute pc": ("volume_mute", ""),
+            "pause pc music": ("media_play_pause", ""),
+            "next song on pc": ("media_next", ""),
+        ]
+        if let (act, tgt) = pcRemoteMap[norm] {
+            let (_, msg) = await client.executePCAutomation(action: act, target: tgt, settings: settings)
+            messages.append(UltronMessage(role: .assistant, content: msg, badge: "PC · REMOTE"))
+            if shouldSpeak { await speakReply(msg) } else { phase = .idle }
+            return
+        }
+
         // Strict greetings & dataset-mode replies fire instantly (<5ms); shifts cleanly to API once ready
         if let dsHit = dataset.tryReply(cleaned, routeState: routeState, operatorName: settings.operatorName) {
             messages.append(UltronMessage(role: .assistant, content: dsHit.reply, badge: dsHit.source))
@@ -477,8 +675,17 @@ final class AppState: ObservableObject {
             return
         }
 
-        // 2. Shift directly to Gemini Cloud API
-        let (geminiReply, geminiErr) = await client.queryGeminiDirect(cleaned, settings: settings, history: messages)
+        // 2. Shift directly to Gemini Cloud API (injected with active Personality + Memory + Tutor Lessons)
+        let dynamicPrompt = features.buildDynamicSystemPrompt(
+            operatorName: settings.operatorName,
+            personalityId: settings.personalityId
+        )
+        let (geminiReply, geminiErr) = await client.queryGeminiDirect(
+            cleaned,
+            settings: settings,
+            history: messages,
+            customSystemPrompt: dynamicPrompt
+        )
         if let geminiReply {
             routeState = .geminiReady
             activeModel = settings.geminiModel.uppercased()
@@ -559,6 +766,15 @@ final class AppState: ObservableObject {
             setScreensaverDimmed(false)
             showTrackerSheet = true
             Task { await syncDeviceTracking() }
+        case "suite":
+            setScreensaverDimmed(false)
+            let modName = queryItems.first(where: { $0.name == "module" })?.value ?? ""
+            if let matched = UltronFeatureModule.allCases.first(where: { $0.rawValue.lowercased() == modName.lowercased() }) {
+                selectedFeatureModule = matched
+            } else {
+                selectedFeatureModule = .launcher
+            }
+            showCommandCenterSheet = true
         case "activity":
             setScreensaverDimmed(false)
             showActivitySheet = true

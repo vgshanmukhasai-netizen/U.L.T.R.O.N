@@ -436,6 +436,21 @@ class DeviceTracker:
                 "updated_at": _utc_now_iso(),
             }
 
+    def get_summary(self) -> dict[str, Any]:
+        """Lightweight summary for telemetry heartbeats without copying movement trails."""
+        with self._lock:
+            self._ensure_laptop_record()
+            laptop = self._devices["windows-laptop"]
+            mobile = self.get_primary_mobile()
+            return {
+                "laptop_name": laptop.get("name"),
+                "laptop_ip": laptop.get("local_ip"),
+                "mobile_linked": mobile is not None,
+                "mobile_name": mobile.get("name") if mobile else None,
+                "distance_meters": self._compute_distance(laptop, mobile),
+                "pending_commands_count": sum(1 for c in self._commands if c.get("status") == "pending"),
+            }
+
     def format_tracking_reply(self, target: str = "iphone") -> str:
         reg = self.get_registry(refresh_laptop=False)
         laptop = reg["laptop"]

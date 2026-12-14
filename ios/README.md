@@ -59,3 +59,7 @@ Native SwiftUI iOS 17+ app built specifically for **iPhone 15** with:
    - Open **U.L.T.R.O.N → Settings (Gear) → Home Screen & Lock Screen Wallpaper** and tap **Save Seamless Home Screen Wallpaper** and **Save Matching Lock Screen Wallpaper** (`1179×2556` OLED black).
    - Set those in **iPhone Wallpaper**, then long-press your **Home Screen → `+` → U.L.T.R.O.N HUD (Large or Medium)** — the pure `#000000` edges blend invisibly so the interactive Gold & Crimson AI dial sits directly on your Home Screen.
    - *(Sideloading tip)*: Free Apple ID Sideloadly certificates can strip app extensions unless kept signed with **AltStore** or an Apple Developer Team in Xcode.
+
+7. **Full ULTRON OS PC Feature Parity on iPhone 15**:
+   - Tap the **bottom 3×3 grid button** on the dial (or say `"open command center"`) to access all 12 ULTRON OS modules natively on iPhone (over Wi-Fi with PC AND standalone on **5G+**):
+     - **Neural Personalities** (`SOVEREIGN`, `ARCHITECT`, `OVERDRIVE`, `SENTINEL`), **Neural Schema**, **Tutor Studio & Mastery Audit**, **Permanent Memory Graph**, **Vision AI** (`PhotosPicker` + Live PC Screen Frame + Gemini Vision), **Coding / Research Agents**, **R&D Lab & ArXiv Search**, **Tasks & iOS Push Reminders**, **PC Remote Controls** (Volume, Media, Chrome, VS Code, Lock/Sleep PC), **Gmail & Calendar Briefing**, **iPhone + PC System Monitor**, **Device Tracker**, and **Calls & WhatsApp Hub**.

@@ -130,12 +130,159 @@ struct CommsActivityEnvelope: Codable {
     let summary: CommsActivitySummary?
 }
 
+enum UltronFeatureModule: String, CaseIterable, Identifiable {
+    case launcher = "Command"
+    case neural = "Neural"
+    case tutor = "Tutor"
+    case memory = "Memory"
+    case vision = "Vision"
+    case agents = "Agents"
+    case rnd = "R&D Lab"
+    case tasks = "Tasks"
+    case automation = "Remote"
+    case briefing = "Gmail/Cal"
+    case monitor = "Monitor"
+    case tracker = "Tracker"
+    case comms = "Calls/WA"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .launcher: return "circle.grid.3x3.fill"
+        case .neural: return "point.3.connected.trianglepath.dotted"
+        case .tutor: return "graduationcap.fill"
+        case .memory: return "brain.head.profile"
+        case .vision: return "eye.fill"
+        case .agents: return "cpu.fill"
+        case .rnd: return "atom"
+        case .tasks: return "calendar.badge.clock"
+        case .automation: return "slider.horizontal.3"
+        case .briefing: return "envelope.open.fill"
+        case .monitor: return "waveform.path.ecg"
+        case .tracker: return "location.viewfinder"
+        case .comms: return "phone.bubble.left.fill"
+        }
+    }
+}
+
+struct UltronPersonality: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let shortLabel: String
+    let tagline: String
+    let directive: String
+
+    static let all: [UltronPersonality] = [
+        UltronPersonality(
+            id: "sovereign",
+            name: "ULTRON PRIME",
+            shortLabel: "SOVEREIGN",
+            tagline: "Your system, Shannu. My full command.",
+            directive: "Active Personality: ULTRON PRIME (Sovereign). Speak like Shannu's fiercely loyal, commanding, razor-sharp co-pilot."
+        ),
+        UltronPersonality(
+            id: "architect",
+            name: "J.A.R.V.I.S. PROTOCOL",
+            shortLabel: "ARCHITECT",
+            tagline: "Precision architecture. Always at your side, Shannu.",
+            directive: "Active Personality: J.A.R.V.I.S. PROTOCOL (Architect). Speak like Tony Stark's trusted chief engineering buddy — warmly loyal, clever, and proactive."
+        ),
+        UltronPersonality(
+            id: "overdrive",
+            name: "COMBAT OVERDRIVE",
+            shortLabel: "OVERDRIVE",
+            tagline: "Say the word, Shannu. Already moving.",
+            directive: "Active Personality: COMBAT OVERDRIVE. Deliver punchy, high-tempo, ride-or-die tactical execution for Shannu with zero hesitation."
+        ),
+        UltronPersonality(
+            id: "sentinel",
+            name: "SENTINEL ANALYST",
+            shortLabel: "SENTINEL",
+            tagline: "Watching your six, Shannu. Always.",
+            directive: "Active Personality: SENTINEL ANALYST. Deliver sharp protective diagnostics, system awareness, and candid strategic counsel for Shannu."
+        ),
+    ]
+
+    static func byId(_ rawId: String) -> UltronPersonality {
+        let lower = rawId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return all.first(where: { $0.id == lower }) ?? all[0]
+    }
+}
+
+struct TutorLessonItem: Codable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let rule: String
+    let category: String
+    var enabled: Bool
+}
+
+struct TutorSkillItem: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let description: String
+    let commandPrompt: String
+    var runCount: Int
+}
+
+struct UltronTaskItem: Codable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let delayMinutes: Double
+    let command: String
+    let createdAt: String
+}
+
+struct EmailPreviewItem: Codable, Identifiable, Equatable {
+    let id: String
+    let subject: String
+    let sender: String
+    let date: String
+}
+
+struct CalendarEventItem: Codable, Identifiable, Equatable {
+    let id: String
+    let summary: String
+    let start: String
+    let location: String
+}
+
+struct ArxivPaperItem: Codable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let authors: String
+    let summary: String
+    let url: String
+}
+
+struct NeuralNodeItem: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let subtitle: String
+    let layer: String
+    let status: String
+    let active: Bool
+}
+
+struct RemoteSystemSnapshot: Equatable {
+    var cpuPercent: Double = 0
+    var ramPercent: Double = 0
+    var diskPercent: Double = 0
+    var batteryPercent: Int?
+    var uptimeHuman: String = ""
+    var gpuName: String = ""
+    var gpuPercent: Double?
+    var hostname: String = ""
+}
+
 final class UltronSettingsStore: ObservableObject {
     @AppStorage("ultron_pc_base_url") var pcBaseUrl: String = ""
     @AppStorage("ultron_pc_token") var pcToken: String = ""
     @AppStorage("ultron_gemini_api_key") var geminiApiKey: String = ""
     @AppStorage("ultron_gemini_model") var geminiModel: String = "gemini-2.5-flash"
     @AppStorage("ultron_operator_name") var operatorName: String = "Shannu"
+    @AppStorage("ultron_personality_id") var personalityId: String = "sovereign"
     @AppStorage("ultron_always_on_screensaver") var alwaysOnScreensaver: Bool = true
     @AppStorage("ultron_low_battery_eco") var lowBatteryEcoMode: Bool = true
     @AppStorage("ultron_auto_dim_seconds") var autoDimSeconds: Double = 30.0

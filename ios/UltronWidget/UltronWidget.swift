@@ -17,8 +17,8 @@ struct UltronWidgetProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<UltronWidgetEntry>) -> Void) {
         let now = Date()
-        let nextMinute = Calendar.current.date(byAdding: .minute, value: 1, to: now) ?? now.addingTimeInterval(60)
-        completion(Timeline(entries: [UltronWidgetEntry(date: now)], policy: .after(nextMinute)))
+        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now.addingTimeInterval(1800)
+        completion(Timeline(entries: [UltronWidgetEntry(date: now)], policy: .after(nextRefresh)))
     }
 }
 

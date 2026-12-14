@@ -21,6 +21,7 @@ final class DeviceTrackerManager: NSObject, ObservableObject, CLLocationManagerD
 
     private let cacheKeyLaptop = "ultron_cached_laptop_device"
     private let cacheKeyPhone = "ultron_cached_phone_device"
+    private static let isoFormatter = ISO8601DateFormatter()
 
     override init() {
         self.authorizationStatus = locationManager.authorizationStatus
@@ -152,7 +153,6 @@ final class DeviceTrackerManager: NSObject, ObservableObject, CLLocationManagerD
         let acc = loc?.horizontalAccuracy
 
         // Always update local iPhone snapshot even if PC is offline on 5G
-        let formatter = ISO8601DateFormatter()
         phoneDevice = TrackedDeviceInfo(
             device_id: deviceId,
             name: deviceDisplayName,
@@ -167,7 +167,7 @@ final class DeviceTrackerManager: NSObject, ObservableObject, CLLocationManagerD
             network_name: "Wi-Fi / Cellular",
             local_ip: phoneDevice?.local_ip,
             status: "online",
-            last_seen: formatter.string(from: Date())
+            last_seen: Self.isoFormatter.string(from: Date())
         )
 
         if let snap = await client.checkInDevice(

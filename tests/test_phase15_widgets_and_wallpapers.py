@@ -42,6 +42,18 @@ def test_interactive_home_screen_widgets_and_wallpaper_generator() -> None:
     hud_src = (ios_root / "UltronIOS" / "Views" / "MainHUDView.swift").read_text(encoding="utf-8")
     assert "Save Seamless Home Screen Wallpaper" in hud_src
     assert "Save Matching Lock Screen Wallpaper" in hud_src
+    assert "HudSearchBarView" in hud_src
+
+    dial_src = (ios_root / "UltronIOS" / "Views" / "UltronCoreDialView.swift").read_text(encoding="utf-8")
+    assert "DialStaticRingsView" in dial_src and ".drawingGroup()" in dial_src and "Equatable" in dial_src
+
+    voice_src = (ios_root / "UltronIOS" / "Services" / "VoiceAssistantManager.swift").read_text(encoding="utf-8")
+    assert "bufferSize: 4096" in voice_src
+
+    assert "value: 30" in widget_src and "value: 1" not in widget_src
+
+    sys_intel_src = (root / "core" / "system_intel.py").read_text(encoding="utf-8")
+    assert "psutil.cpu_percent(interval=None)" in sys_intel_src
 
     for path in list(ios_root.rglob("*.swift")) + [ios_root / "UltronIOS.xcodeproj" / "project.pbxproj"]:
         src = path.read_text(encoding="utf-8")

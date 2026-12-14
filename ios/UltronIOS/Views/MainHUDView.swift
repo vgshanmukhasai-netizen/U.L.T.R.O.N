@@ -3,7 +3,6 @@ import SwiftUI
 
 struct MainHUDView: View {
     @EnvironmentObject private var appState: AppState
-    @State private var searchText: String = ""
     @State private var idleDimTask: Task<Void, Never>?
 
     var body: some View {
@@ -35,48 +34,11 @@ struct MainHUDView: View {
                         .opacity(appState.isScreensaverDimmed ? 0.30 : 0.95)
                         .allowsHitTesting(false)
 
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(UltronTheme.goldBright)
-
-                        TextField("Search or Ask U.L.T.R.O.N...", text: $searchText)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundColor(UltronTheme.textPrimary)
-                            .tint(UltronTheme.goldBright)
-                            .submitLabel(.send)
-                            .onSubmit {
-                                let q = searchText
-                                searchText = ""
-                                registerTouch()
-                                appState.showAssistSheet = true
-                                Task { await appState.sendUserQuery(q) }
-                            }
-
-                        if !searchText.isEmpty {
-                            Button {
-                                let q = searchText
-                                searchText = ""
-                                registerTouch()
-                                appState.showAssistSheet = true
-                                Task { await appState.sendUserQuery(q) }
-                            } label: {
-                                Image(systemName: "arrow.up.circle.fill")
-                                    .font(.system(size: 18))
-                                    .foregroundColor(UltronTheme.goldBright)
-                                    .frame(width: 28, height: 28)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    HudSearchBarView { query in
+                        registerTouch()
+                        appState.showAssistSheet = true
+                        Task { await appState.sendUserQuery(query) }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(
-                        Capsule()
-                            .fill(UltronTheme.panelDark)
-                            .overlay(Capsule().stroke(UltronTheme.glassBorder, lineWidth: 1.2))
-                    )
                     .padding(.horizontal, 32)
                     .opacity(appState.isScreensaverDimmed ? 0.32 : 1.0)
 
@@ -122,7 +84,6 @@ struct MainHUDView: View {
                         Button {
                             registerTouch()
                             appState.showTrackerSheet = true
-                            Task { await appState.syncDeviceTracking() }
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "location.viewfinder")
@@ -173,7 +134,7 @@ struct MainHUDView: View {
                 // Center ULTRON HUD Dial (OLED eco-aware, zero continuous animations)
                 UltronCoreDialView(
                     phase: appState.phase,
-                    audioLevel: appState.voice.audioLevel,
+                    audioLevel: appState.phase == .listening ? appState.voice.audioLevel : 0.0,
                     dimmed: appState.isScreensaverDimmed,
                     ecoActive: appState.ecoActive,
                     batteryPercent: appState.batteryPercent,
@@ -297,6 +258,9 @@ struct MainHUDView: View {
         .onChange(of: appState.showActivitySheet) { _, isOpen in
             if !isOpen { scheduleIdleDim() }
         }
+        .onChange(of: appState.showCommandCenterSheet) { _, isOpen in
+            if !isOpen { scheduleIdleDim() }
+        }
         .sheet(isPresented: $appState.showAssistSheet) {
             AssistSheetView()
                 .environmentObject(appState)
@@ -327,6 +291,12 @@ struct MainHUDView: View {
                 .presentationDetents([.large])
                 .presentationBackground(Color.black)
         }
+        .sheet(isPresented: $appState.showCommandCenterSheet) {
+            UltronCommandCenterView()
+                .environmentObject(appState)
+                .presentationDetents([.large])
+                .presentationBackground(Color.black)
+        }
     }
 
     private func registerTouch() {
@@ -339,7 +309,10 @@ struct MainHUDView: View {
         guard appState.settings.alwaysOnScreensaver,
               !appState.showAssistSheet,
               !appState.showAppsSheet,
-              !appState.showSettingsSheet else {
+              !appState.showSettingsSheet,
+              !appState.showTrackerSheet,
+              !appState.showActivitySheet,
+              !appState.showCommandCenterSheet else {
             return
         }
         let delaySeconds = max(10, Int(appState.settings.autoDimSeconds))
@@ -351,6 +324,9 @@ struct MainHUDView: View {
                    !appState.showAssistSheet,
                    !appState.showAppsSheet,
                    !appState.showSettingsSheet,
+                   !appState.showTrackerSheet,
+                   !appState.showActivitySheet,
+                   !appState.showCommandCenterSheet,
                    appState.phase == .idle,
                    !appState.isScreensaverDimmed {
                     withAnimation(.easeInOut(duration: 0.4)) {
@@ -375,9 +351,10 @@ struct MainHUDView: View {
                 registerTouch()
                 appState.toggleVoiceCapture()
             },
-            RadialSlot(id: "apps", angleDegrees: 90, icon: "circle.grid.3x3.fill", label: "Apps & Skills", accentCrimson: false) {
+            RadialSlot(id: "apps", angleDegrees: 90, icon: "circle.grid.3x3.fill", label: "ULTRON OS Suite", accentCrimson: false) {
                 registerTouch()
-                appState.showAppsSheet = true
+                appState.selectedFeatureModule = .launcher
+                appState.showCommandCenterSheet = true
             },
             RadialSlot(id: "whatsapp", angleDegrees: 145, icon: "message.circle.fill", label: "Read WhatsApp", accentCrimson: false) {
                 registerTouch()
@@ -388,6 +365,52 @@ struct MainHUDView: View {
                 Task { await appState.triggerSkill("skill-study-mode", label: "Study Mode") }
             },
         ]
+    }
+}
+
+private struct HudSearchBarView: View {
+    let onSubmitQuery: (String) -> Void
+    @State private var searchText: String = ""
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(UltronTheme.goldBright)
+
+            TextField("Search or Ask U.L.T.R.O.N...", text: $searchText)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundColor(UltronTheme.textPrimary)
+                .tint(UltronTheme.goldBright)
+                .submitLabel(.send)
+                .onSubmit {
+                    let q = searchText
+                    searchText = ""
+                    onSubmitQuery(q)
+                }
+
+            if !searchText.isEmpty {
+                Button {
+                    let q = searchText
+                    searchText = ""
+                    onSubmitQuery(q)
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundColor(UltronTheme.goldBright)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(
+            Capsule()
+                .fill(UltronTheme.panelDark)
+                .overlay(Capsule().stroke(UltronTheme.glassBorder, lineWidth: 1.2))
+        )
     }
 }
 
@@ -490,7 +513,7 @@ struct AssistSheetView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(appState.messages) { msg in
+                        ForEach(Array(appState.messages.suffix(40))) { msg in
                             VStack(alignment: msg.role == .user ? .trailing : .leading, spacing: 3) {
                                 Text(msg.badge)
                                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
@@ -516,7 +539,7 @@ struct AssistSheetView: View {
                 }
                 .onChange(of: appState.messages.count) { _, _ in
                     if let last = appState.messages.last {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
             }
@@ -634,6 +657,8 @@ struct UltronSettingsView: View {
     @State private var geminiBanner: String = ""
     @State private var wallpaperBanner: String = ""
     @State private var verifyingGemini: Bool = false
+    @State private var initialGeminiKey: String = ""
+    @State private var initialPcUrl: String = ""
 
     var body: some View {
         NavigationStack {
@@ -688,7 +713,7 @@ struct UltronSettingsView: View {
                         .autocorrectionDisabled()
                     Button("Test PC Connection") {
                         Task {
-                            await appState.refreshStatus()
+                            await appState.refreshStatus(force: true)
                             statusBanner = appState.pcOnline
                                 ? "Connected to PC ULTRON (\(appState.activeModel))."
                                 : "Could not reach PC URL — check LAN IP & token."
@@ -799,8 +824,14 @@ struct UltronSettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .onAppear {
+                initialGeminiKey = appState.settings.geminiApiKey
+                initialPcUrl = appState.settings.pcBaseUrl
+            }
             .onDisappear {
-                Task { await appState.refreshStatus() }
+                if appState.settings.geminiApiKey != initialGeminiKey || appState.settings.pcBaseUrl != initialPcUrl {
+                    Task { await appState.refreshStatus(force: true) }
+                }
             }
         }
     }

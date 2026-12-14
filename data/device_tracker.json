@@ -3,24 +3,51 @@
     "windows-laptop": {
       "device_id": "windows-laptop",
       "name": "Shannu (ULTRON PC)",
-      "platform": "windows",
-      "lat": null,
-      "lon": null,
-      "accuracy_m": null,
-      "address": "Local Workstation",
-      "location_source": "local",
-      "battery_percent": null,
-      "is_charging": null,
-      "cpu_percent": 0.0,
-      "ram_percent": 0.0,
+      "platform": "windows (11)",
+      "lat": 17.3840501,
+      "lon": 78.4563624,
+      "accuracy_m": 2500.0,
+      "address": "Hyderabad, Telangana, India",
+      "location_source": "IP Geolocation",
+      "battery_percent": 21,
+      "is_charging": true,
+      "cpu_percent": 17.3,
+      "ram_percent": 83.3,
       "local_ip": "192.168.0.136",
       "network_name": "pavan-5G",
-      "active_window": "",
+      "active_window": "ULTRON OS \u2014 Shannu Command Center",
       "status": "online",
-      "last_seen": "2026-12-14T14:42:04.399612+00:00"
+      "last_seen": "2026-12-14T15:53:00.973819+00:00"
     }
   },
-  "trails": {},
-  "commands": [],
-  "updated_at": "2026-12-14T14:42:04.399637+00:00"
+  "trails": {
+    "windows-laptop": [
+      {
+        "lat": 17.3840501,
+        "lon": 78.4563624,
+        "address": "Hyderabad, Telangana, India",
+        "source": "IP Geolocation",
+        "timestamp": "2026-12-14T15:53:00.973855+00:00"
+      }
+    ]
+  },
+  "commands": [
+    {
+      "id": "297bb507fe",
+      "target_device_id": "iphone-15-shannu",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone 15",
+      "status": "pending",
+      "created_at": "2026-12-14T15:52:49.977781+00:00"
+    },
+    {
+      "id": "b174ee169e",
+      "target_device_id": "iphone-15-shannu",
+      "action": "ring",
+      "message": "ULTRON locator ping to iPhone 15",
+      "status": "pending",
+      "created_at": "2026-12-14T15:52:58.193447+00:00"
+    }
+  ],
+  "updated_at": "2026-12-14T15:53:00.973862+00:00"
 }

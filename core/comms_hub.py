@@ -155,6 +155,21 @@ class CommsHub:
                 "updated_at": _utc_now_iso(),
             }
 
+    def get_summary(self) -> dict[str, int]:
+        """Lightweight O(1)-copy summary for WebSocket telemetry heartbeats."""
+        with self._lock:
+            unread_wa = sum(1 for x in self._whatsapp if not x.get("read"))
+            missed_calls = sum(1 for x in self._calls if x.get("status") == "missed" and not x.get("read"))
+            screened_calls = sum(1 for x in self._calls if x.get("status") in {"screened", "busy_replied"})
+            return {
+                "unread_whatsapp": unread_wa,
+                "missed_calls": missed_calls,
+                "screened_calls": screened_calls,
+                "total_whatsapp": len(self._whatsapp),
+                "total_calls": len(self._calls),
+                "total_unread": unread_wa + missed_calls,
+            }
+
     def mark_read(self, kind: str | None = None) -> dict[str, Any]:
         with self._lock:
             target = (kind or "").strip().lower()

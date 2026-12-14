@@ -690,13 +690,18 @@ final class UltronClient {
         }
     }
 
-    func queryGeminiDirect(_ text: String, settings: UltronSettingsStore, history: [UltronMessage]) async -> (UltronMessage?, String?) {
+    func queryGeminiDirect(
+        _ text: String,
+        settings: UltronSettingsStore,
+        history: [UltronMessage],
+        customSystemPrompt: String? = nil
+    ) async -> (UltronMessage?, String?) {
         let key = cleanApiKey(settings.geminiApiKey)
         guard !key.isEmpty else {
             return (nil, "Gemini API key not configured.")
         }
 
-        let systemInstruction = """
+        let systemInstruction = customSystemPrompt ?? """
         You are ULTRON — \(settings.operatorName)'s loyal best friend and J.A.R.V.I.S.-style AI companion running natively on his iPhone 15.
         Keep replies crisp, warm, natural, and voice-friendly unless he asks for technical depth.
         """
@@ -764,5 +769,392 @@ final class UltronClient {
         }
 
         return (nil, lastError)
+    }
+
+    // MARK: - Full ULTRON OS PC + 5G+ Parity Endpoints
+
+    private func makeLanRequest(path: String, method: String = "GET", settings: UltronSettingsStore, body: [String: Any]? = nil) -> URLRequest? {
+        let base = normalizedBaseUrl(settings.pcBaseUrl)
+        guard !base.isEmpty, let url = URL(string: "\(base)\(path)") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        if !settings.pcToken.isEmpty {
+            req.setValue(settings.pcToken, forHTTPHeaderField: "X-ULTRON-Token")
+        }
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        return req
+    }
+
+    func setPersonalityOnPC(_ personalityId: String, settings: UltronSettingsStore) async -> Bool {
+        guard let req = makeLanRequest(path: "/api/personality", method: "POST", settings: settings, body: ["personality_id": personalityId]) else {
+            return false
+        }
+        guard let (_, resp) = try? await lanSession.data(for: req) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    func fetchMemoryFromPC(settings: UltronSettingsStore) async -> [String] {
+        guard let req = makeLanRequest(path: "/api/memory", settings: settings),
+              let (data, resp) = try? await lanSession.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let profile = json["profile"] as? [String: Any],
+              let facts = profile["facts"] as? [String] else {
+            return []
+        }
+        return facts
+    }
+
+    func addMemoryFactToPC(_ fact: String, settings: UltronSettingsStore) async -> Bool {
+        guard let req = makeLanRequest(path: "/api/memory/fact", method: "POST", settings: settings, body: ["fact": fact]),
+              let (_, resp) = try? await lanSession.data(for: req) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    func deleteMemoryFactFromPC(_ keyword: String, settings: UltronSettingsStore) async -> Bool {
+        let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
+        guard let req = makeLanRequest(path: "/api/memory/fact?keyword=\(encoded)", method: "DELETE", settings: settings),
+              let (_, resp) = try? await lanSession.data(for: req) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    func fetchTutorStatusFromPC(settings: UltronSettingsStore) async -> ([TutorLessonItem], [TutorSkillItem]) {
+        guard let req = makeLanRequest(path: "/api/tutor/status", settings: settings),
+              let (data, resp) = try? await lanSession.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ([], [])
+        }
+        var lessons: [TutorLessonItem] = []
+        if let arr = json["lessons"] as? [[String: Any]] {
+            for item in arr {
+                if let id = item["id"] as? String, let title = item["title"] as? String, let rule = item["rule"] as? String {
+                    lessons.append(TutorLessonItem(
+                        id: id,
+                        title: title,
+                        rule: rule,
+                        category: (item["category"] as? String) ?? "custom",
+                        enabled: (item["enabled"] as? Bool) ?? true
+                    ))
+                }
+            }
+        }
+        var skills: [TutorSkillItem] = []
+        if let arr = json["skills"] as? [[String: Any]] {
+            for item in arr {
+                if let id = item["id"] as? String, let name = item["name"] as? String {
+                    skills.append(TutorSkillItem(
+                        id: id,
+                        name: name,
+                        description: (item["description"] as? String) ?? "",
+                        commandPrompt: "Run \(name)",
+                        runCount: (item["run_count"] as? Int) ?? 0
+                    ))
+                }
+            }
+        }
+        return (lessons, skills)
+    }
+
+    func addTutorLessonToPC(title: String, rule: String, category: String = "custom", settings: UltronSettingsStore) async -> Bool {
+        guard let req = makeLanRequest(
+            path: "/api/tutor/lessons",
+            method: "POST",
+            settings: settings,
+            body: ["title": title, "rule": rule, "category": category, "priority": 4]
+        ),
+        let (_, resp) = try? await lanSession.data(for: req) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    func runTutorAuditOnPC(settings: UltronSettingsStore) async -> String? {
+        guard let req = makeLanRequest(path: "/api/tutor/audit", method: "POST", settings: settings, body: [:]),
+              let (data, resp) = try? await lanSession.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let audit = json["audit"] as? [String: Any] else { return nil }
+        let score = (audit["score"] as? Int) ?? 98
+        let grade = (audit["grade"] as? String) ?? "S"
+        return "PC ULTRON Mastery Audit: \(score)/100 (Grade \(grade))."
+    }
+
+    func fetchTasksFromPC(settings: UltronSettingsStore) async -> [UltronTaskItem] {
+        guard let req = makeLanRequest(path: "/api/tasks", settings: settings),
+              let (data, resp) = try? await lanSession.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = json["tasks"] as? [[String: Any]] else { return [] }
+        return arr.compactMap { item in
+            guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
+            return UltronTaskItem(
+                id: id,
+                title: title,
+                delayMinutes: (item["delay_minutes"] as? Double) ?? 10.0,
+                command: (item["command"] as? String) ?? "",
+                createdAt: (item["due_at"] as? String) ?? ""
+            )
+        }
+    }
+
+    func createTaskOnPC(title: String, delayMinutes: Double, command: String = "", settings: UltronSettingsStore) async -> Bool {
+        guard let req = makeLanRequest(
+            path: "/api/tasks",
+            method: "POST",
+            settings: settings,
+            body: ["title": title, "delay_minutes": delayMinutes, "command": command]
+        ),
+        let (_, resp) = try? await lanSession.data(for: req) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    func deleteTaskOnPC(_ taskId: String, settings: UltronSettingsStore) async -> Bool {
+        let encoded = taskId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? taskId
+        guard let req = makeLanRequest(path: "/api/tasks/\(encoded)", method: "DELETE", settings: settings),
+              let (_, resp) = try? await lanSession.data(for: req) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    func fetchGoogleBriefingFromPC(settings: UltronSettingsStore) async -> ([EmailPreviewItem], [CalendarEventItem]) {
+        var emails: [EmailPreviewItem] = []
+        var events: [CalendarEventItem] = []
+
+        if let eReq = makeLanRequest(path: "/api/google/emails?limit=8", settings: settings),
+           let (data, resp) = try? await lanSession.data(for: eReq),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let arr = json["emails"] as? [[String: Any]] {
+            for (idx, e) in arr.enumerated() {
+                emails.append(EmailPreviewItem(
+                    id: "em_\(idx)",
+                    subject: (e["subject"] as? String) ?? "(No subject)",
+                    sender: (e["sender"] as? String) ?? "Unknown",
+                    date: (e["date"] as? String) ?? ""
+                ))
+            }
+        }
+
+        if let cReq = makeLanRequest(path: "/api/google/calendar?hours_ahead=48", settings: settings),
+           let (data, resp) = try? await lanSession.data(for: cReq),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let arr = json["events"] as? [[String: Any]] {
+            for (idx, ev) in arr.enumerated() {
+                events.append(CalendarEventItem(
+                    id: "ev_\(idx)",
+                    summary: (ev["summary"] as? String) ?? "Event",
+                    start: (ev["start"] as? String) ?? "",
+                    location: (ev["location"] as? String) ?? ""
+                ))
+            }
+        }
+        return (emails, events)
+    }
+
+    func executePCAutomation(action: String, target: String = "", settings: UltronSettingsStore) async -> (Bool, String) {
+        guard let req = makeLanRequest(
+            path: "/api/automation/execute",
+            method: "POST",
+            settings: settings,
+            body: ["action": action, "target": target]
+        ) else {
+            return (false, "PC URL not configured.")
+        }
+        do {
+            let (data, resp) = try await lanSession.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let msg = (json["message"] as? String) ?? "Executed \(action)."
+                let ok = (json["success"] as? Bool) ?? true
+                return (ok, msg)
+            }
+            return (false, "PC automation returned error.")
+        } catch {
+            return (false, "PC unreachable — connect to same Wi-Fi as your laptop.")
+        }
+    }
+
+    func fetchPCTelemetry(settings: UltronSettingsStore) async -> RemoteSystemSnapshot? {
+        guard let req = makeLanRequest(path: "/api/telemetry", settings: settings),
+              let (data, resp) = try? await lanSession.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sys = json["system"] as? [String: Any] else {
+            return nil
+        }
+        return RemoteSystemSnapshot(
+            cpuPercent: (sys["cpu_percent"] as? Double) ?? 0,
+            ramPercent: (sys["ram_percent"] as? Double) ?? 0,
+            diskPercent: (sys["disk_percent"] as? Double) ?? 0,
+            batteryPercent: (sys["battery_percent"] as? Double).map { Int($0.rounded()) },
+            uptimeHuman: (sys["uptime_human"] as? String) ?? "",
+            gpuName: (sys["gpu_name"] as? String) ?? "",
+            gpuPercent: sys["gpu_percent"] as? Double,
+            hostname: (sys["hostname"] as? String) ?? "Windows PC"
+        )
+    }
+
+    func fetchPCLiveScreenFrame(settings: UltronSettingsStore) async -> Data? {
+        guard let req = makeLanRequest(path: "/api/vision/live-frame", settings: settings),
+              let (data, resp) = try? await lanSession.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              !data.isEmpty else {
+            return nil
+        }
+        return data
+    }
+
+    func analyzeVisionImage(_ jpegData: Data, prompt: String, settings: UltronSettingsStore, pcOnline: Bool) async -> (String?, String?) {
+        let b64 = jpegData.base64EncodedString()
+        let cleanPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Analyze this image clearly and tell Shannu what stands out."
+            : prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if pcOnline, let req = makeLanRequest(
+            path: "/api/vision/analyze",
+            method: "POST",
+            settings: settings,
+            body: ["prompt": cleanPrompt, "image_base64": b64, "mime_type": "image/jpeg"]
+        ),
+        let (data, resp) = try? await cloudSession.data(for: req),
+        (resp as? HTTPURLResponse)?.statusCode == 200,
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let content = json["content"] as? String {
+            return (content, nil)
+        }
+
+        let key = cleanApiKey(settings.geminiApiKey)
+        guard !key.isEmpty else {
+            return (nil, "Add a Gemini API Key (or pair PC) in Settings to analyze images.")
+        }
+        let model = settings.geminiModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "gemini-2.5-flash" : settings.geminiModel
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
+            return (nil, "Invalid Gemini Vision URL.")
+        }
+
+        let payload: [String: Any] = [
+            "contents": [
+                [
+                    "role": "user",
+                    "parts": [
+                        ["inlineData": ["mimeType": "image/jpeg", "data": b64]],
+                        ["text": cleanPrompt],
+                    ],
+                ]
+            ]
+        ]
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (nil, "Failed to encode image.")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        req.httpBody = bodyData
+
+        do {
+            let (data, resp) = try await cloudSession.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return (nil, "No response from Gemini Vision.") }
+            if http.statusCode != 200 {
+                return (nil, extractGoogleError(from: data, statusCode: http.statusCode))
+            }
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let cands = json["candidates"] as? [[String: Any]],
+               let content = cands.first?["content"] as? [String: Any],
+               let parts = content["parts"] as? [[String: Any]] {
+                let text = parts.compactMap { $0["text"] as? String }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? (nil, "Empty vision response.") : (text, nil)
+            }
+            return (nil, "Could not parse vision output.")
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    func searchArxiv(_ query: String, settings: UltronSettingsStore, pcOnline: Bool) async -> [ArxivPaperItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+
+        if pcOnline, let req = makeLanRequest(
+            path: "/api/rnd/arxiv",
+            method: "POST",
+            settings: settings,
+            body: ["query": q, "max_results": 5]
+        ),
+        let (data, resp) = try? await cloudSession.data(for: req),
+        (resp as? HTTPURLResponse)?.statusCode == 200,
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let arr = json["papers"] as? [[String: Any]] {
+            return arr.enumerated().map { idx, item in
+                ArxivPaperItem(
+                    id: "pc_ax_\(idx)",
+                    title: (item["title"] as? String) ?? "Untitled",
+                    authors: (item["authors"] as? String) ?? "",
+                    summary: (item["summary"] as? String) ?? "",
+                    url: (item["url"] as? String) ?? ""
+                )
+            }
+        }
+
+        // Direct 5G+ ArXiv Atom feed fallback
+        let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
+        guard let url = URL(string: "https://export.arxiv.org/api/query?search_query=all:\(encoded)&start=0&max_results=5"),
+              let (data, resp) = try? await cloudSession.data(for: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let xml = String(data: data, encoding: .utf8) else {
+            return []
+        }
+        return parseArxivAtom(xml)
+    }
+
+    private func parseArxivAtom(_ xml: String) -> [ArxivPaperItem] {
+        let parts = xml.components(separatedBy: "<entry>").dropFirst()
+        var results: [ArxivPaperItem] = []
+        for (idx, chunk) in parts.enumerated() {
+            let title = extractTag("title", in: chunk) ?? "Paper \(idx + 1)"
+            let summary = extractTag("summary", in: chunk) ?? ""
+            let link = extractTag("id", in: chunk) ?? ""
+            let author = extractTag("name", in: chunk) ?? "arXiv"
+            results.append(ArxivPaperItem(
+                id: "ax_\(idx)",
+                title: title.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines),
+                authors: author,
+                summary: String(summary.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines).prefix(280)),
+                url: link.trimmingCharacters(in: .whitespacesAndNewlines)
+            ))
+        }
+        return results
+    }
+
+    private func extractTag(_ tag: String, in text: String) -> String? {
+        guard let start = text.range(of: "<\(tag)>"),
+              let end = text.range(of: "</\(tag)>", range: start.upperBound..<text.endIndex) else {
+            return nil
+        }
+        return String(text[start.upperBound..<end.lowerBound])
+    }
+
+    func runResearch(_ query: String, settings: UltronSettingsStore, pcOnline: Bool) async -> String {
+        if pcOnline, let req = makeLanRequest(
+            path: "/api/research",
+            method: "POST",
+            settings: settings,
+            body: ["query": query, "max_results": 5]
+        ),
+        let (data, resp) = try? await cloudSession.data(for: req),
+        (resp as? HTTPURLResponse)?.statusCode == 200,
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let summary = json["summary"] as? String {
+            return summary
+        }
+
+        let (reply, err) = await queryGeminiDirect(
+            "Provide a structured, concise technical research brief for: \(query)",
+            settings: settings,
+            history: []
+        )
+        return reply?.content ?? (err ?? "Connect Gemini API or PC to run research.")
     }
 }

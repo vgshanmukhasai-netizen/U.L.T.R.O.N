@@ -23,6 +23,24 @@ final class InstantDatasetEngine {
     private let maxCache = 80
     private var learned: [LearnedEntry] = []
 
+    private static let timeFormatter: DateFormatter = {
+        let tf = DateFormatter()
+        tf.dateFormat = "h:mm a"
+        return tf
+    }()
+
+    private static let dateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MMMM d, yyyy"
+        return df
+    }()
+
+    private static let weekdayFormatter: DateFormatter = {
+        let wf = DateFormatter()
+        wf.dateFormat = "EEEE"
+        return wf
+    }()
+
     private let techTerms: Set<String> = [
         "code", "python", "swift", "react", "bug", "error", "sql", "api", "explain",
         "write", "generate", "create", "fix", "debug", "summarize", "translate",
@@ -226,17 +244,10 @@ final class InstantDatasetEngine {
 
     private func formatTemplate(_ template: String, operatorName: String) -> String {
         let now = Date()
-        let tf = DateFormatter()
-        tf.dateFormat = "h:mm a"
-        let df = DateFormatter()
-        df.dateFormat = "MMMM d, yyyy"
-        let wf = DateFormatter()
-        wf.dateFormat = "EEEE"
-
         return template
             .replacingOccurrences(of: "{admin_name}", with: operatorName.isEmpty ? "Shannu" : operatorName)
-            .replacingOccurrences(of: "{current_time}", with: tf.string(from: now))
-            .replacingOccurrences(of: "{current_date}", with: df.string(from: now))
-            .replacingOccurrences(of: "{weekday}", with: wf.string(from: now))
+            .replacingOccurrences(of: "{current_time}", with: Self.timeFormatter.string(from: now))
+            .replacingOccurrences(of: "{current_date}", with: Self.dateFormatter.string(from: now))
+            .replacingOccurrences(of: "{weekday}", with: Self.weekdayFormatter.string(from: now))
     }
 }

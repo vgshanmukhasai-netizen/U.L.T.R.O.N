@@ -2364,8 +2364,8 @@ class UltronService:
             },
             "vision": vision_status,
             "google": self.google_workspace.get_status(),
-            "devices": self.device_tracker.get_registry(refresh_laptop=False),
-            "comms": self.comms_hub.get_activity(limit=5)["summary"],
+            "devices": self.device_tracker.get_summary(),
+            "comms": self.comms_hub.get_summary(),
             "predictor": {
                 "predictions": preds,
                 "metrics": self.action_predictor.get_metrics(),
@@ -2904,7 +2904,7 @@ def create_app(
                 if svc._ws_clients and not svc.is_sleeping:
                     payload = await asyncio.to_thread(svc.get_telemetry_payload)
                     svc.broadcast({"type": "telemetry", "data": payload})
-                poll_interval = 20.0 if svc.is_sleeping else 2.5
+                poll_interval = 30.0 if svc.is_sleeping else 5.0
                 try:
                     await asyncio.wait_for(stop_bg.wait(), timeout=poll_interval)
                 except asyncio.TimeoutError:
