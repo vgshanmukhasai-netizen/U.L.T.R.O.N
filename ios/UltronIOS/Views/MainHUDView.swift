@@ -1,3 +1,4 @@
+import MapKit
 import SwiftUI
 
 struct MainHUDView: View {
@@ -117,6 +118,50 @@ struct MainHUDView: View {
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+
+                        Button {
+                            registerTouch()
+                            appState.showTrackerSheet = true
+                            Task { await appState.syncDeviceTracking() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "location.viewfinder")
+                                    .font(.system(size: 11))
+                                Text("TRACK")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            }
+                            .foregroundColor(UltronTheme.crimsonBright)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(UltronTheme.panelDark).frame(height: 30))
+                            .overlay(Capsule().stroke(UltronTheme.crimson.opacity(0.65), lineWidth: 1).frame(height: 30))
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Track Devices")
+
+                        Button {
+                            registerTouch()
+                            appState.showActivitySheet = true
+                            Task { await appState.syncCommsActivity() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "phone.bubble.left.fill")
+                                    .font(.system(size: 11))
+                                Text("LOGS")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            }
+                            .foregroundColor(UltronTheme.goldBright)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(UltronTheme.panelDark).frame(height: 30))
+                            .overlay(Capsule().stroke(UltronTheme.glassBorder, lineWidth: 1).frame(height: 30))
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Calls and WhatsApp Activity")
                     }
                     .opacity(appState.isScreensaverDimmed ? 0.40 : 1.0)
                 }
@@ -246,6 +291,12 @@ struct MainHUDView: View {
         .onChange(of: appState.showSettingsSheet) { _, isOpen in
             if !isOpen { scheduleIdleDim() }
         }
+        .onChange(of: appState.showTrackerSheet) { _, isOpen in
+            if !isOpen { scheduleIdleDim() }
+        }
+        .onChange(of: appState.showActivitySheet) { _, isOpen in
+            if !isOpen { scheduleIdleDim() }
+        }
         .sheet(isPresented: $appState.showAssistSheet) {
             AssistSheetView()
                 .environmentObject(appState)
@@ -260,6 +311,18 @@ struct MainHUDView: View {
         }
         .sheet(isPresented: $appState.showSettingsSheet) {
             UltronSettingsView()
+                .environmentObject(appState)
+                .presentationDetents([.large])
+                .presentationBackground(Color.black)
+        }
+        .sheet(isPresented: $appState.showTrackerSheet) {
+            DeviceTrackerSheetView()
+                .environmentObject(appState)
+                .presentationDetents([.large])
+                .presentationBackground(Color.black)
+        }
+        .sheet(isPresented: $appState.showActivitySheet) {
+            CommsActivitySheetView()
                 .environmentObject(appState)
                 .presentationDetents([.large])
                 .presentationBackground(Color.black)
@@ -533,17 +596,26 @@ struct QuickAppsSheetView: View {
 
             Divider().overlay(UltronTheme.glassBorder)
 
-            HStack(spacing: 10) {
-                Button("Read WhatsApp") {
+            HStack(spacing: 8) {
+                Button("WhatsApp") {
                     dismiss()
                     Task { await appState.readWhatsAppMessages() }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(UltronTheme.gold)
 
-                Button("Study Mode") {
+                Button("Track") {
                     dismiss()
-                    Task { await appState.triggerSkill("skill-study-mode", label: "Study Mode") }
+                    appState.showTrackerSheet = true
+                    Task { await appState.syncDeviceTracking() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(red: 75 / 255, green: 140 / 255, blue: 220 / 255))
+
+                Button("Activity Hub") {
+                    dismiss()
+                    appState.showActivitySheet = true
+                    Task { await appState.syncCommsActivity() }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(UltronTheme.crimson)
@@ -560,6 +632,7 @@ struct UltronSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var statusBanner: String = ""
     @State private var geminiBanner: String = ""
+    @State private var wallpaperBanner: String = ""
     @State private var verifyingGemini: Bool = false
 
     var body: some View {
@@ -580,6 +653,7 @@ struct UltronSettingsView: View {
                         Text("gemini-2.5-flash").tag("gemini-2.5-flash")
                         Text("gemini-2.0-flash").tag("gemini-2.0-flash")
                         Text("gemini-2.5-flash-lite").tag("gemini-2.5-flash-lite")
+                        Text("gemini-2.0-flash-lite").tag("gemini-2.0-flash-lite")
                     }
                     Button {
                         verifyingGemini = true
@@ -620,6 +694,11 @@ struct UltronSettingsView: View {
                                 : "Could not reach PC URL — check LAN IP & token."
                         }
                     }
+                    if !appState.pcOnline && appState.client.isPrivateLanUrl(appState.settings.pcBaseUrl) {
+                        Text("Private Wi-Fi IP detected — only reachable on the same Wi-Fi as your PC. On 5G+, Gemini AI & Cloud Neural Voice work directly without PC.")
+                            .font(.caption2)
+                            .foregroundColor(UltronTheme.gold)
+                    }
                     if !statusBanner.isEmpty {
                         Text(statusBanner)
                             .font(.caption)
@@ -627,9 +706,33 @@ struct UltronSettingsView: View {
                     }
                 }
 
-                Section("iPhone 15 OLED Always-On & Battery") {
+                Section("ULTRON Neural Voice Engine (No Siri)") {
+                    HStack {
+                        Text("Active Voice Source")
+                        Spacer()
+                        Text(appState.voice.activeVoiceSource)
+                            .font(.caption.monospaced())
+                            .foregroundColor(UltronTheme.goldBright)
+                    }
                     Toggle("Use Exact PC ULTRON Voice (Edge TTS)", isOn: $appState.settings.usePcNeuralVoice)
+                    Toggle("Use Gemini Cloud ULTRON Voice (Works on 5G)", isOn: $appState.settings.useGeminiNeuralVoice)
+                    Picker("Cloud ULTRON Voice", selection: $appState.settings.geminiVoiceName) {
+                        Text("Charon (Deep Calm)").tag("Charon")
+                        Text("Fenrir (Commanding)").tag("Fenrir")
+                        Text("Orus (Warm Deep)").tag("Orus")
+                    }
                     Toggle("Speak ULTRON Replies Out Loud", isOn: $appState.settings.speakResponses)
+                    Button("Test ULTRON Voice") {
+                        Task { await appState.testUltronVoice() }
+                    }
+                    if !appState.voice.lastVoiceError.isEmpty {
+                        Text(appState.voice.lastVoiceError)
+                            .font(.caption)
+                            .foregroundColor(UltronTheme.crimsonBright)
+                    }
+                }
+
+                Section("iPhone 15 OLED Always-On & Battery") {
                     Toggle("Keep Screen Always-On (HUD Screensaver)", isOn: $appState.settings.alwaysOnScreensaver)
                         .onChange(of: appState.settings.alwaysOnScreensaver) { _, _ in
                             appState.applyIdleTimerPolicy()
@@ -648,12 +751,46 @@ struct UltronSettingsView: View {
                 }
 
                 Section("iPhone 15 Calls, WhatsApp & Auto-Start Setup") {
-                    Text("• Auto-Start on Unlock/Dock/Back-Tap: Shortcuts app -> Automation (or Accessibility -> Touch -> Back Tap) -> run 'Start ULTRON HUD' or 'Ask ULTRON'.")
+                    Text("• On-Command Call Screening ONLY: ULTRON never answers calls on its own. Answer on speaker (or say 'tell caller I am busy' / tap Busy Greeting in LOGS) to play Shannu's busy message and record their reply.")
                         .font(.caption)
-                    Text("• Hands-Free Answering Calls: iPhone Settings -> Accessibility -> Touch -> Call Audio Routing -> Auto-Answer Calls (set delay, e.g. 3s).")
+                    Text("• Call Back / Log Call: Use LOGS -> Call Logs or the 'Log Call to ULTRON' Shortcut so recent calls & WhatsApp appear across both iPhone 15 and PC.")
                         .font(.caption)
-                    Text("• Read WhatsApp Messages: Enable Settings -> Siri & Search -> Announce Notifications -> WhatsApp, or copy/share a message with 'Read Message with ULTRON'.")
+                    Text("• Read WhatsApp Messages: Copy/share a message with 'Read Message with ULTRON' or tap Read Aloud inside LOGS.")
                         .font(.caption)
+                    Text("• Auto-Start on Unlock/Dock/Back-Tap: Shortcuts app -> Automation (or Accessibility -> Touch -> Back Tap) -> run 'Start ULTRON HUD'.")
+                        .font(.caption)
+                }
+
+                Section("Home Screen & Lock Screen Wallpaper") {
+                    Button {
+                        Task {
+                            let img = WallpaperGenerator.generateHomeScreenWallpaper()
+                            let (_, msg) = await WallpaperGenerator.saveImageToPhotos(img)
+                            wallpaperBanner = msg
+                        }
+                    } label: {
+                        Label("Save Seamless Home Screen Wallpaper", systemImage: "iphone")
+                    }
+
+                    Button {
+                        Task {
+                            let img = WallpaperGenerator.generateLockScreenWallpaper()
+                            let (_, msg) = await WallpaperGenerator.saveImageToPhotos(img)
+                            wallpaperBanner = msg
+                        }
+                    } label: {
+                        Label("Save Matching Lock Screen Wallpaper", systemImage: "lock.iphone")
+                    }
+
+                    if !wallpaperBanner.isEmpty {
+                        Text(wallpaperBanner)
+                            .font(.caption)
+                            .foregroundColor(UltronTheme.goldBright)
+                    }
+
+                    Text("Set the saved black wallpaper on your Home Screen, then long-press Home Screen -> + -> U.L.T.R.O.N HUD (Large) so the interactive AI dial blends invisibly into your wallpaper.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
             }
             .navigationTitle("ULTRON iPhone 15")
@@ -661,6 +798,469 @@ struct UltronSettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .onDisappear {
+                Task { await appState.refreshStatus() }
+            }
+        }
+    }
+}
+
+struct DeviceTrackerSheetView: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var cameraPosition: MapCameraPosition = .automatic
+    @State private var actionNotice: String = ""
+
+    private var laptopCoord: CLLocationCoordinate2D? {
+        guard let lat = appState.tracker.laptopDevice?.lat,
+              let lon = appState.tracker.laptopDevice?.lon else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
+
+    private var phoneCoord: CLLocationCoordinate2D? {
+        guard let lat = appState.tracker.phoneDevice?.lat,
+              let lon = appState.tracker.phoneDevice?.lon else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    // Distance + Status Header
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("IPHONE 15 <-> WINDOWS LAPTOP")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundColor(UltronTheme.goldBright)
+                            Text(appState.tracker.formattedDistanceText())
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(UltronTheme.textPrimary)
+                            Text(appState.tracker.statusText)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(UltronTheme.textSecondary)
+                        }
+                        Spacer()
+                        Button {
+                            Task { await appState.syncDeviceTracking() }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                Text(appState.tracker.isSyncing ? "Syncing..." : "Sync Now")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(UltronTheme.gold))
+                            .foregroundColor(.black)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(appState.tracker.isSyncing)
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(UltronTheme.panelDark))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(UltronTheme.glassBorder, lineWidth: 1))
+
+                    // Native MapKit Live Map
+                    if laptopCoord != nil || phoneCoord != nil {
+                        Map(position: $cameraPosition) {
+                            if let laptopCoord {
+                                Marker(appState.tracker.laptopDevice?.name ?? "Windows Laptop", systemImage: "laptopcomputer", coordinate: laptopCoord)
+                                    .tint(.orange)
+                            }
+                            if let phoneCoord {
+                                Marker(appState.tracker.phoneDevice?.name ?? "iPhone 15", systemImage: "iphone", coordinate: phoneCoord)
+                                    .tint(.red)
+                            }
+                        }
+                        .frame(height: 220)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(UltronTheme.glassBorder, lineWidth: 1))
+                    } else {
+                        VStack(spacing: 8) {
+                            Image(systemName: "location.slash")
+                                .font(.system(size: 24))
+                                .foregroundColor(UltronTheme.gold)
+                            Text("Waiting for GPS coordinates. Tap Sync Now and allow Location Access while using ULTRON.")
+                                .font(.caption)
+                                .foregroundColor(UltronTheme.textSecondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(20)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(UltronTheme.panelDark))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(UltronTheme.glassBorder, lineWidth: 1))
+                    }
+
+                    // Device Telemetry Cards
+                    deviceTelemetryCard(
+                        title: appState.tracker.laptopDevice?.name ?? "Windows Laptop (Not synced yet)",
+                        icon: "laptopcomputer",
+                        accent: UltronTheme.goldBright,
+                        info: appState.tracker.laptopDevice
+                    )
+
+                    deviceTelemetryCard(
+                        title: appState.tracker.phoneDevice?.name ?? "Shannu's iPhone 15",
+                        icon: "iphone",
+                        accent: UltronTheme.crimsonBright,
+                        info: appState.tracker.phoneDevice
+                    )
+
+                    if !actionNotice.isEmpty {
+                        Text(actionNotice)
+                            .font(.caption)
+                            .foregroundColor(UltronTheme.goldBright)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    // Bidirectional Action Controls
+                    VStack(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button {
+                                Task {
+                                    let ok = await appState.client.ringLaptop(settings: appState.settings)
+                                    actionNotice = ok
+                                        ? "Ring beacon & voice alert triggered on your Windows laptop!"
+                                        : "Could not reach Windows laptop — verify Wi-Fi PC URL in Settings."
+                                }
+                            } label: {
+                                Label("Ring My Laptop", systemImage: "bell.and.waves.left.and.right.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(RoundedRectangle(cornerRadius: 12).fill(UltronTheme.gold))
+                                    .foregroundColor(.black)
+                                    .contentShape(RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                if !appState.tracker.openLaptopInAppleMaps() {
+                                    actionNotice = "No laptop coordinates available yet — sync while laptop is online first."
+                                }
+                            } label: {
+                                Label("Apple Maps", systemImage: "map.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(RoundedRectangle(cornerRadius: 12).fill(UltronTheme.panelDark))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(UltronTheme.glassBorder, lineWidth: 1))
+                                    .foregroundColor(UltronTheme.goldBright)
+                                    .contentShape(RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button {
+                            Task {
+                                let ok = await appState.client.lockLaptop(settings: appState.settings)
+                                actionNotice = ok
+                                    ? "Windows laptop screen locked remotely."
+                                    : "Could not lock Windows laptop — check PC connection."
+                            }
+                        } label: {
+                            Label("Lock My Windows Laptop", systemImage: "lock.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(UltronTheme.crimson.opacity(0.25)))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(UltronTheme.crimsonBright, lineWidth: 1))
+                                .foregroundColor(UltronTheme.crimsonBright)
+                                .contentShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding()
+            }
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("Device Tracker")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .onAppear {
+                appState.tracker.requestLocationPermissionIfNeeded()
+                Task { await appState.syncDeviceTracking() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func deviceTelemetryCard(title: String, icon: String, accent: Color, info: TrackedDeviceInfo?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: icon)
+                    .foregroundColor(accent)
+                Text(title)
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundColor(UltronTheme.textPrimary)
+                Spacer()
+                Text((info?.status ?? "standby").uppercased())
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(info != nil ? UltronTheme.goldBright : UltronTheme.textSecondary)
+            }
+            Text(info?.address ?? "Tap Sync Now when paired to fetch location")
+                .font(.system(size: 12))
+                .foregroundColor(UltronTheme.textSecondary)
+            HStack(spacing: 14) {
+                if let batt = info?.battery_percent {
+                    Label("\(batt)%\(info?.is_charging == true ? " ⚡" : "")", systemImage: "battery.75")
+                        .font(.caption2.monospaced())
+                        .foregroundColor(UltronTheme.gold)
+                }
+                if let net = info?.network_name, !net.isEmpty {
+                    Label(net, systemImage: "wifi")
+                        .font(.caption2.monospaced())
+                        .foregroundColor(UltronTheme.textSecondary)
+                }
+                if let lat = info?.lat, let lon = info?.lon {
+                    Text(String(format: "%.4f, %.4f", lat, lon))
+                        .font(.caption2.monospaced())
+                        .foregroundColor(UltronTheme.textSecondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(UltronTheme.panelDark))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(UltronTheme.glassBorder, lineWidth: 1))
+    }
+}
+
+
+struct CommsActivitySheetView: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var filterKind: String = "all"
+    @State private var callerName: String = ""
+    @State private var callerPhone: String = ""
+    @State private var notice: String = ""
+
+    private var filteredEntries: [CommsActivityEntry] {
+        appState.comms.entries.filter { entry in
+            if filterKind == "all" { return true }
+            return entry.kind == filterKind
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    // On-Command Call Screening & Callback Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Image(systemName: "phone.arrow.up.right.fill")
+                                .foregroundColor(UltronTheme.crimsonBright)
+                            Text("ON-COMMAND CALL ASSISTANT")
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(UltronTheme.goldBright)
+                            Spacer()
+                            Text("MANUAL ONLY")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundColor(UltronTheme.crimsonBright)
+                        }
+
+                        Text("ULTRON never answers calls on its own. When you command it, ULTRON speaks that \(appState.settings.operatorName) is busy, asks the caller to leave a message, and saves their reply.")
+                            .font(.caption)
+                            .foregroundColor(UltronTheme.textSecondary)
+
+                        HStack(spacing: 8) {
+                            TextField("Caller name (optional)", text: $callerName)
+                                .textFieldStyle(.roundedBorder)
+                            TextField("Phone (+91...)", text: $callerPhone)
+                                .keyboardType(.phonePad)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        HStack(spacing: 8) {
+                            Button {
+                                dismiss()
+                                Task {
+                                    await appState.runOnCommandBusyScreening(caller: callerName, phone: callerPhone)
+                                }
+                            } label: {
+                                Label("Speak Busy & Record", systemImage: "mic.badge.plus")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(UltronTheme.gold))
+                                    .foregroundColor(.black)
+                                    .contentShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                if !appState.comms.openBusyWhatsApp(phone: callerPhone, caller: callerName, operatorName: appState.settings.operatorName) {
+                                    notice = "Could not open WhatsApp busy reply."
+                                }
+                                Task {
+                                    _ = await appState.client.triggerBusyCallbackOnPC(settings: appState.settings, caller: callerName, phone: callerPhone)
+                                }
+                            } label: {
+                                Label("Busy WA", systemImage: "message.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(UltronTheme.panelDark))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(UltronTheme.glassBorder, lineWidth: 1))
+                                    .foregroundColor(UltronTheme.goldBright)
+                                    .contentShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                if !appState.comms.dialNumber(callerPhone) {
+                                    notice = "Enter a valid phone number to call back."
+                                }
+                            } label: {
+                                Label("Call", systemImage: "phone.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(UltronTheme.crimson.opacity(0.28)))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(UltronTheme.crimsonBright, lineWidth: 1))
+                                    .foregroundColor(UltronTheme.crimsonBright)
+                                    .contentShape(RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(UltronTheme.panelDark))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(UltronTheme.glassBorder, lineWidth: 1))
+
+                    if !notice.isEmpty {
+                        Text(notice)
+                            .font(.caption)
+                            .foregroundColor(UltronTheme.goldBright)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    // Filter & Actions Row
+                    HStack {
+                        Picker("Filter", selection: $filterKind) {
+                            Text("All (\(appState.comms.entries.count))").tag("all")
+                            Text("WhatsApp").tag("whatsapp")
+                            Text("Call Logs").tag("call")
+                        }
+                        .pickerStyle(.segmented)
+
+                        Button("Paste WA") {
+                            if let copied = PhoneActionRouter.readCopiedMessage() {
+                                appState.comms.addWhatsAppEntry(sender: callerName.isEmpty ? "Copied WhatsApp" : callerName, text: copied, source: "clipboard")
+                                Task {
+                                    _ = await appState.client.logWhatsappToPC(settings: appState.settings, sender: callerName.isEmpty ? "Copied WhatsApp" : callerName, text: copied)
+                                }
+                                notice = "Saved copied WhatsApp message into Activity Hub."
+                            } else {
+                                notice = "Copy any WhatsApp message first, then tap Paste WA."
+                            }
+                        }
+                        .font(.caption.bold())
+                        .foregroundColor(UltronTheme.goldBright)
+                    }
+
+                    // Unified Feed
+                    if filteredEntries.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "tray")
+                                .font(.system(size: 24))
+                                .foregroundColor(UltronTheme.gold)
+                            Text("No WhatsApp messages or call logs yet. Tap Paste WA, run Speak Busy & Record, or use 'Log Call to ULTRON' in Apple Shortcuts.")
+                                .font(.caption)
+                                .foregroundColor(UltronTheme.textSecondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(22)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(UltronTheme.panelDark))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(UltronTheme.glassBorder, lineWidth: 1))
+                    } else {
+                        LazyVStack(spacing: 10) {
+                            ForEach(filteredEntries) { entry in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Image(systemName: entry.kind == "whatsapp" ? "message.circle.fill" : "phone.fill")
+                                            .foregroundColor(entry.kind == "whatsapp" ? UltronTheme.goldBright : UltronTheme.crimsonBright)
+                                        Text(entry.title)
+                                            .font(.system(size: 13.5, weight: .bold))
+                                            .foregroundColor(UltronTheme.textPrimary)
+                                        Spacer()
+                                        Text(entry.kind == "whatsapp" ? "WHATSAPP" : entry.status.uppercased())
+                                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                            .foregroundColor(UltronTheme.gold)
+                                    }
+
+                                    if !entry.body.isEmpty {
+                                        Text(entry.body)
+                                            .font(.system(size: 12.5))
+                                            .foregroundColor(UltronTheme.textSecondary)
+                                    }
+
+                                    HStack(spacing: 10) {
+                                        Button("Read Aloud") {
+                                            Task {
+                                                await appState.voice.speakWithUltronVoice(
+                                                    "\(entry.title): \(entry.body.isEmpty ? entry.status : entry.body)",
+                                                    client: appState.client,
+                                                    settings: appState.settings,
+                                                    pcOnline: appState.pcOnline
+                                                )
+                                            }
+                                        }
+                                        .font(.caption.bold())
+                                        .foregroundColor(UltronTheme.goldBright)
+
+                                        if !entry.phone.isEmpty {
+                                            Button("Call Back") {
+                                                _ = appState.comms.dialNumber(entry.phone)
+                                            }
+                                            .font(.caption.bold())
+                                            .foregroundColor(UltronTheme.crimsonBright)
+
+                                            Button("Busy Reply") {
+                                                _ = appState.comms.openBusyWhatsApp(phone: entry.phone, caller: entry.title, operatorName: appState.settings.operatorName)
+                                            }
+                                            .font(.caption.bold())
+                                            .foregroundColor(UltronTheme.textPrimary)
+                                        }
+                                        Spacer()
+                                        Text(entry.source)
+                                            .font(.caption2.monospaced())
+                                            .foregroundColor(UltronTheme.textSecondary)
+                                    }
+                                }
+                                .padding(12)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(UltronTheme.panelDark))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(UltronTheme.glassBorder, lineWidth: 1))
+                            }
+                        }
+                    }
+                }
+                .padding()
+            }
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("Calls & WhatsApp Hub")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Mark Read") {
+                        appState.comms.markAllRead()
+                    }
+                    .foregroundColor(UltronTheme.goldBright)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .onAppear {
+                Task { await appState.syncCommsActivity() }
             }
         }
     }

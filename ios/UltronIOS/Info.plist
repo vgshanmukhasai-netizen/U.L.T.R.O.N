@@ -56,6 +56,10 @@
 	<string>ULTRON listens for voice commands whenever you touch the HUD or summon him.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>ULTRON converts your speech into live commands and questions on your iPhone 15.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>ULTRON uses your iPhone location to sync live distance and bidirectional device tracking between your iPhone 15 and Windows laptop.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>ULTRON saves matching pure OLED black Home Screen and Lock Screen wallpapers to your Photos library.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

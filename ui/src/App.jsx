@@ -19,6 +19,8 @@ import PersonalityTransition from './components/PersonalityTransition.jsx';
 import OverviewPage from './pages/OverviewPage.jsx';
 import NeuralSchemaPage from './pages/NeuralSchemaPage.jsx';
 import TutorPage from './pages/TutorPage.jsx';
+import DeviceTrackerPage from './pages/DeviceTrackerPage.jsx';
+import CommsActivityPage from './pages/CommsActivityPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
 import AgentsPage from './pages/AgentsPage.jsx';
 import MemoryPage from './pages/MemoryPage.jsx';
@@ -72,6 +74,8 @@ export default function App() {
   const [predictorMetrics, setPredictorMetrics] = useState({});
   const [neuralPulses, setNeuralPulses] = useState([]);
   const [holoCommand, setHoloCommand] = useState(null);
+  const [deviceRegistry, setDeviceRegistry] = useState(null);
+  const [commsActivity, setCommsActivity] = useState(null);
 
   const wsRef = useRef(null);
   const morphTimerRef = useRef(null);
@@ -199,6 +203,10 @@ export default function App() {
           } else if (payload.type === 'holo_control' && payload.data) {
             setHoloCommand({ ...payload.data, ts: Date.now() });
             setActivePage('holo');
+          } else if (payload.type === 'device_update' && payload.registry) {
+            setDeviceRegistry(payload.registry);
+          } else if (payload.type === 'comms_update' && payload.activity) {
+            setCommsActivity(payload.activity);
           } else if (payload.type === 'power_state') {
             setSleeping(Boolean(payload.sleeping));
           } else if (payload.type === 'activity' && payload.activity) {
@@ -484,6 +492,20 @@ export default function App() {
                 />
               )}
               {activePage === 'tutor' && <TutorPage backendLive={backendLive} />}
+              {activePage === 'tracker' && (
+                <DeviceTrackerPage
+                  backendLive={backendLive}
+                  deviceRegistry={deviceRegistry}
+                  onRegistryUpdate={setDeviceRegistry}
+                />
+              )}
+              {activePage === 'comms' && (
+                <CommsActivityPage
+                  backendLive={backendLive}
+                  commsActivity={commsActivity}
+                  onActivityUpdate={setCommsActivity}
+                />
+              )}
               {activePage === 'history' && (
                 <HistoryPage
                   history={history}

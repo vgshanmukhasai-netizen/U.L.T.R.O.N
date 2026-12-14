@@ -24,12 +24,16 @@ final class AppState: ObservableObject {
     @Published var showAssistSheet: Bool = false
     @Published var showAppsSheet: Bool = false
     @Published var showSettingsSheet: Bool = false
+    @Published var showTrackerSheet: Bool = false
+    @Published var showActivitySheet: Bool = false
     @Published var quickCommandPrompt: String = ""
 
     let client = UltronClient()
     let voice = VoiceAssistantManager()
     let dataset = InstantDatasetEngine()
     let liveActivity = LiveActivityManager()
+    let tracker = DeviceTrackerManager()
+    let comms = CommsActivityManager()
 
     private var savedBrightness: CGFloat?
 
@@ -132,6 +136,8 @@ final class AppState: ObservableObject {
             activeModel = status.activeModel
             geminiError = ""
             syncLiveActivity()
+            await syncDeviceTracking()
+            await comms.syncWithPC(client: client, settings: settings)
             return
         }
 
@@ -187,9 +193,103 @@ final class AppState: ObservableObject {
             return
         }
         phase = .speaking
-        await voice.speakWithUltronVoice(text, client: client, settings: settings) { [weak self] in
+        await voice.speakWithUltronVoice(text, client: client, settings: settings, pcOnline: pcOnline) { [weak self] in
             self?.phase = .idle
         }
+    }
+
+    func syncCommsActivity() async {
+        if pcOnline {
+            await comms.syncWithPC(client: client, settings: settings)
+        }
+    }
+
+    /// Manual on-command call screening: speaks Shannu's busy greeting, plays tone, records caller message, and logs it.
+    func runOnCommandBusyScreening(caller: String = "", phone: String = "") async {
+        setScreensaverDimmed(false)
+        showActivitySheet = true
+        let greeting = comms.buildBusyGreeting(caller: caller, operatorName: settings.operatorName)
+        messages.append(UltronMessage(role: .assistant, content: greeting, badge: "CALL SCREEN · ON COMMAND"))
+
+        phase = .speaking
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            Task { @MainActor in
+                await voice.speakWithUltronVoice(greeting, client: client, settings: settings, pcOnline: pcOnline) {
+                    cont.resume()
+                }
+            }
+        }
+        voice.playBusyTone()
+        try? await Task.sleep(nanoseconds: 350_000_000)
+
+        phase = .listening
+        voice.startListening(
+            onPartial: { [weak self] partial in
+                self?.quickCommandPrompt = partial
+            },
+            onFinal: { [weak self] callerMsg in
+                guard let self else { return }
+                self.quickCommandPrompt = ""
+                let who = caller.isEmpty ? "Caller" : caller
+                self.comms.addCallLog(
+                    caller: who,
+                    phone: phone,
+                    direction: "incoming",
+                    status: "screened",
+                    note: callerMsg,
+                    source: "iphone_screen"
+                )
+                Task {
+                    _ = await self.client.logCallToPC(
+                        settings: self.settings,
+                        caller: who,
+                        phone: phone,
+                        direction: "incoming",
+                        status: "screened",
+                        note: callerMsg
+                    )
+                    let confirm = "Message from \(who) recorded and saved: \(callerMsg)"
+                    self.messages.append(UltronMessage(role: .assistant, content: confirm, badge: "CALL LOG · SAVED"))
+                    await self.speakReply(confirm)
+                }
+            },
+            onError: { [weak self] errMsg in
+                guard let self else { return }
+                self.phase = .idle
+                let who = caller.isEmpty ? "Caller" : caller
+                self.comms.addCallLog(
+                    caller: who,
+                    phone: phone,
+                    direction: "incoming",
+                    status: "busy_replied",
+                    note: greeting,
+                    source: "iphone_screen"
+                )
+                self.messages.append(UltronMessage(role: .assistant, content: errMsg, badge: "CALL SCREEN · LOGGED"))
+            }
+        )
+    }
+
+    func syncDeviceTracking() async {
+        await tracker.syncNow(
+            client: client,
+            settings: settings,
+            batteryPercent: batteryPercent,
+            isCharging: isCharging
+        ) { [weak self] ringMsg in
+            guard let self else { return }
+            let alertText = ringMsg.isEmpty ? "Locator beacon received from your Windows laptop, \(self.settings.operatorName)." : ringMsg
+            self.setScreensaverDimmed(false)
+            self.showTrackerSheet = true
+            self.messages.append(UltronMessage(role: .assistant, content: alertText, badge: "TRACKER · LOCATOR PING"))
+            await self.speakReply(alertText)
+        }
+    }
+
+    func testUltronVoice() async {
+        setScreensaverDimmed(false)
+        let line = "ULTRON neural voice systems online, \(settings.operatorName). Loud and clear on your iPhone 15."
+        await speakReply(line)
     }
 
     func toggleVoiceCapture() {
@@ -227,16 +327,21 @@ final class AppState: ObservableObject {
         showAssistSheet = true
         phase = .thinking
 
-        let relayed = await client.fetchWhatsAppMessages(settings: settings)
+        let relayed = pcOnline ? await client.fetchWhatsAppMessages(settings: settings) : []
         let responseText: String
         let badge: String
         if !relayed.isEmpty {
             let formatted = relayed.prefix(3).map { "\($0.sender) says: \($0.text)" }.joined(separator: "\n")
             responseText = "Latest WhatsApp messages, Shannu:\n\(formatted)"
             badge = "WHATSAPP · RELAY"
+            for msg in relayed.prefix(3) {
+                comms.addWhatsAppEntry(sender: msg.sender, text: msg.text, source: "relay")
+            }
         } else if let copied = PhoneActionRouter.readCopiedMessage() {
             responseText = "Reading copied message, Shannu: \(copied)"
             badge = "WHATSAPP · CLIPBOARD"
+            comms.addWhatsAppEntry(sender: "Clipboard WhatsApp", text: copied, source: "clipboard")
+            Task { _ = await client.logWhatsappToPC(settings: settings, sender: "Clipboard WhatsApp", text: copied) }
         } else {
             responseText = "No relayed WhatsApp message yet, Shannu. Copy any WhatsApp message or use the 'Read with ULTRON' Share Shortcut and I'll speak it right away."
             badge = "WHATSAPP · READY"
@@ -256,6 +361,78 @@ final class AppState: ObservableObject {
         if ["read whatsapp", "read my whatsapp", "read my messages", "read copied message", "whatsapp messages"].contains(norm) {
             messages.append(UltronMessage(role: .user, content: cleaned, badge: "SHANNU"))
             await readWhatsAppMessages()
+            return
+        }
+
+        if ["tell caller i am busy", "tell them i am busy", "answer busy", "screen call", "ultron handle call", "handle this call"].contains(norm) {
+            messages.append(UltronMessage(role: .user, content: cleaned, badge: "SHANNU"))
+            await runOnCommandBusyScreening()
+            return
+        }
+
+        if ["show call logs", "my call logs", "recent calls", "missed calls", "show activity", "recent activities", "open activity hub", "calls and whatsapp"].contains(norm) {
+            messages.append(UltronMessage(role: .user, content: cleaned, badge: "SHANNU"))
+            await syncCommsActivity()
+            showActivitySheet = true
+            let summaryReply = "Opening your Calls and WhatsApp Activity Hub, \(settings.operatorName). \(comms.unreadWhatsapp) unread WhatsApp and \(comms.missedCalls) missed calls."
+            messages.append(UltronMessage(role: .assistant, content: summaryReply, badge: "COMMS · HUB"))
+            if shouldSpeak {
+                await speakReply(summaryReply)
+            } else {
+                phase = .idle
+            }
+            return
+        }
+
+        if ["where is my laptop", "find my laptop", "track my laptop", "locate my laptop", "open tracker", "track devices", "device tracker"].contains(norm) {
+            messages.append(UltronMessage(role: .user, content: cleaned, badge: "SHANNU"))
+            await syncDeviceTracking()
+            showTrackerSheet = true
+            let replyText: String
+            if let laptop = tracker.laptopDevice {
+                let addr = laptop.address ?? "Local Workstation"
+                let dist = tracker.distanceMeters != nil ? " (\(tracker.formattedDistanceText()))" : ""
+                let batt = laptop.battery_percent != nil ? " at \(laptop.battery_percent!)% battery" : ""
+                replyText = "Your laptop \(laptop.name) was tracked at \(addr)\(dist)\(batt), \(settings.operatorName)."
+            } else {
+                replyText = "Opening Device Tracker, \(settings.operatorName). Pair your PC URL in Settings to sync live laptop GPS & battery."
+            }
+            messages.append(UltronMessage(role: .assistant, content: replyText, badge: "TRACKER · LAPTOP"))
+            if shouldSpeak {
+                await speakReply(replyText)
+            } else {
+                phase = .idle
+            }
+            return
+        }
+
+        if ["ring my laptop", "ping my laptop", "beep my laptop", "find laptop sound"].contains(norm) {
+            messages.append(UltronMessage(role: .user, content: cleaned, badge: "SHANNU"))
+            let ok = await client.ringLaptop(settings: settings)
+            let replyText = ok
+                ? "Activating the locator beacon on your Windows laptop right now, \(settings.operatorName)."
+                : "Could not reach your Windows laptop on Wi-Fi to trigger the chime, \(settings.operatorName)."
+            messages.append(UltronMessage(role: .assistant, content: replyText, badge: "TRACKER · BEACON"))
+            if shouldSpeak {
+                await speakReply(replyText)
+            } else {
+                phase = .idle
+            }
+            return
+        }
+
+        if ["lock my laptop", "lock my pc", "lock laptop"].contains(norm) {
+            messages.append(UltronMessage(role: .user, content: cleaned, badge: "SHANNU"))
+            let ok = await client.lockLaptop(settings: settings)
+            let replyText = ok
+                ? "Windows laptop screen locked remotely, \(settings.operatorName)."
+                : "Could not reach your Windows laptop to lock it — verify Wi-Fi pairing in Settings."
+            messages.append(UltronMessage(role: .assistant, content: replyText, badge: "SECURITY · LOCK"))
+            if shouldSpeak {
+                await speakReply(replyText)
+            } else {
+                phase = .idle
+            }
             return
         }
 
@@ -286,8 +463,8 @@ final class AppState: ObservableObject {
 
         phase = .thinking
 
-        // 1. Try paired PC ULTRON first if configured
-        if let pcReply = await client.sendViaPC(cleaned, settings: settings) {
+        // 1. Try paired PC ULTRON only if currently online (never block 5G+ waiting on LAN IP)
+        if pcOnline, let pcReply = await client.sendViaPC(cleaned, settings: settings) {
             pcOnline = true
             routeState = .pcReady
             messages.append(pcReply)
@@ -378,6 +555,28 @@ final class AppState: ObservableObject {
             Task { await triggerSkill("skill-study-mode", label: "Study Mode") }
         case "whatsapp":
             Task { await readWhatsAppMessages() }
+        case "tracker":
+            setScreensaverDimmed(false)
+            showTrackerSheet = true
+            Task { await syncDeviceTracking() }
+        case "activity":
+            setScreensaverDimmed(false)
+            showActivitySheet = true
+            Task { await syncCommsActivity() }
+        case "busyscreen":
+            let caller = queryItems.first(where: { $0.name == "caller" })?.value ?? ""
+            let phone = queryItems.first(where: { $0.name == "phone" })?.value ?? ""
+            Task { await runOnCommandBusyScreening(caller: caller, phone: phone) }
+        case "logcall":
+            let caller = queryItems.first(where: { $0.name == "caller" })?.value ?? "Caller"
+            let phone = queryItems.first(where: { $0.name == "phone" })?.value ?? ""
+            let status = queryItems.first(where: { $0.name == "status" })?.value ?? "missed"
+            comms.addCallLog(caller: caller, phone: phone, direction: "incoming", status: status, source: "shortcut")
+            setScreensaverDimmed(false)
+            showActivitySheet = true
+            Task {
+                _ = await client.logCallToPC(settings: settings, caller: caller, phone: phone, direction: "incoming", status: status)
+            }
         case "read":
             let sender = queryItems.first(where: { $0.name == "sender" })?.value ?? ""
             let msgText = queryItems.first(where: { $0.name == "text" })?.value ?? PhoneActionRouter.readCopiedMessage() ?? ""
@@ -385,8 +584,12 @@ final class AppState: ObservableObject {
                 setScreensaverDimmed(false)
                 showAssistSheet = true
                 let spoken = sender.isEmpty ? "Message: \(msgText)" : "WhatsApp from \(sender): \(msgText)"
+                comms.addWhatsAppEntry(sender: sender.isEmpty ? "WhatsApp" : sender, text: msgText, source: "shortcut")
                 messages.append(UltronMessage(role: .assistant, content: spoken, badge: "WHATSAPP · ULTRON"))
-                Task { await speakReply(spoken) }
+                Task {
+                    _ = await client.logWhatsappToPC(settings: settings, sender: sender.isEmpty ? "WhatsApp" : sender, text: msgText)
+                    await speakReply(spoken)
+                }
             } else {
                 Task { await readWhatsAppMessages() }
             }

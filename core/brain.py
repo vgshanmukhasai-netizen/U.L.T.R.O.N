@@ -118,20 +118,24 @@ class GeminiProvider:
             self._client = genai.Client(api_key=self._api_key)
         return self._client
 
+    _FALLBACK_MODELS: tuple[str, ...] = (
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash-lite",
+        "gemini-1.5-flash",
+    )
+
     def verify_and_select_model(
         self,
-        fallback_models: tuple[str, ...] = (
-            "gemini-2.5-flash",
-            "gemini-2.0-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-1.5-flash",
-        ),
+        fallback_models: tuple[str, ...] | None = None,
     ) -> tuple[bool, str, str]:
-        """Verify the configured key against Gemini and pick the first accessible model."""
+        """Verify the configured key against Gemini with a live generate_content probe."""
         if not self.is_configured():
             return False, self.model_name, "GEMINI_API_KEY is empty."
 
-        candidates = [self.model_name] + [m for m in fallback_models if m != self.model_name]
+        models = fallback_models or self._FALLBACK_MODELS
+        candidates = [self.model_name] + [m for m in models if m != self.model_name]
         last_error = ""
         try:
             client = self._get_client()
@@ -140,7 +144,11 @@ class GeminiProvider:
 
         for candidate in candidates:
             try:
-                client.models.get(model=candidate)
+                client.models.generate_content(
+                    model=candidate,
+                    contents="Reply OK",
+                    config=types.GenerateContentConfig(max_output_tokens=8),
+                )
                 self.model_name = candidate
                 return True, candidate, ""
             except Exception as exc:
@@ -148,6 +156,9 @@ class GeminiProvider:
                 if self._api_key:
                     msg = msg.replace(self._api_key, "***")
                 last_error = f"{candidate}: {msg}"
+                upper = msg.upper()
+                if any(tok in upper for tok in ("API_KEY_INVALID", "API KEY NOT VALID", "PERMISSION_DENIED", "401", "403")):
+                    return False, self.model_name, last_error
 
         return False, self.model_name, last_error or "Gemini verification failed."
 
@@ -156,15 +167,31 @@ class GeminiProvider:
         contents = _sanitize_gemini_turns(messages)
         if not contents:
             contents = [types.Content(role="user", parts=[types.Part.from_text(text="Hello")])]
-        response = client.models.generate_content(
-            model=self.model_name,
-            contents=contents,
-            config=types.GenerateContentConfig(system_instruction=system_prompt),
-        )
-        text = (response.text or "").strip()
-        if not text:
-            raise RuntimeError("Gemini returned an empty response.")
-        return text
+
+        candidates = [self.model_name] + [m for m in self._FALLBACK_MODELS if m != self.model_name]
+        last_exc: Exception | None = None
+        for candidate in candidates:
+            try:
+                response = client.models.generate_content(
+                    model=candidate,
+                    contents=contents,
+                    config=types.GenerateContentConfig(system_instruction=system_prompt),
+                )
+                text = (response.text or "").strip()
+                if not text:
+                    raise RuntimeError("Gemini returned an empty response.")
+                self.model_name = candidate
+                return text
+            except Exception as exc:
+                last_exc = exc
+                upper = str(exc).upper()
+                if any(tok in upper for tok in ("404", "NOT_FOUND", "429", "RESOURCE_EXHAUSTED")):
+                    continue
+                raise
+
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("Gemini returned an empty response.")
 
     def generate_with_image(
         self,

@@ -20,6 +20,9 @@
 		AA000000000000000000010B /* InstantDatasetEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020C /* InstantDatasetEngine.swift */; };
 		AA000000000000000000010C /* UltronLiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020D /* UltronLiveActivityAttributes.swift */; };
 		AA000000000000000000010D /* LiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020E /* LiveActivityManager.swift */; };
+		AA000000000000000000010E /* DeviceTrackerManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000020F /* DeviceTrackerManager.swift */; };
+		AA000000000000000000010F /* CommsActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000210 /* CommsActivityManager.swift */; };
+		AA0000000000000000000110 /* WallpaperGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000211 /* WallpaperGenerator.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -38,6 +41,9 @@
 		AA000000000000000000020C /* InstantDatasetEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstantDatasetEngine.swift; sourceTree = "<group>"; };
 		AA000000000000000000020D /* UltronLiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronLiveActivityAttributes.swift; sourceTree = "<group>"; };
 		AA000000000000000000020E /* LiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityManager.swift; sourceTree = "<group>"; };
+		AA000000000000000000020F /* DeviceTrackerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceTrackerManager.swift; sourceTree = "<group>"; };
+		AA0000000000000000000210 /* CommsActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommsActivityManager.swift; sourceTree = "<group>"; };
+		AA0000000000000000000211 /* WallpaperGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperGenerator.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -99,6 +105,9 @@
 				AA0000000000000000000206 /* PhoneActionRouter.swift */,
 				AA000000000000000000020C /* InstantDatasetEngine.swift */,
 				AA000000000000000000020E /* LiveActivityManager.swift */,
+				AA000000000000000000020F /* DeviceTrackerManager.swift */,
+				AA0000000000000000000210 /* CommsActivityManager.swift */,
+				AA0000000000000000000211 /* WallpaperGenerator.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -217,6 +226,9 @@
 				AA000000000000000000010B /* InstantDatasetEngine.swift in Sources */,
 				AA000000000000000000010C /* UltronLiveActivityAttributes.swift in Sources */,
 				AA000000000000000000010D /* LiveActivityManager.swift in Sources */,
+				AA000000000000000000010E /* DeviceTrackerManager.swift in Sources */,
+				AA000000000000000000010F /* CommsActivityManager.swift in Sources */,
+				AA0000000000000000000110 /* WallpaperGenerator.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

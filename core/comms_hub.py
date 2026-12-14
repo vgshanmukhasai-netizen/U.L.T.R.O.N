@@ -1,0 +1,278 @@
+"""Unified WhatsApp Messages, Call Logs, and On-Command Busy Call Screening for ULTRON OS."""
+
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timezone
+import json
+import logging
+import os
+from pathlib import Path
+import threading
+import urllib.parse
+import urllib.request
+import uuid
+from typing import Any
+from xml.sax.saxutils import escape as xml_escape
+
+_log = logging.getLogger("ultron.comms_hub")
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _digits_or_clean(phone: str) -> str:
+    raw = (phone or "").strip()
+    cleaned = "".join(ch for ch in raw if ch in "+0123456789")
+    return cleaned
+
+
+class CommsHub:
+    """Stores recent WhatsApp messages, phone call logs, caller notes, and on-command busy callbacks."""
+
+    def __init__(self, storage_path: Path) -> None:
+        self._storage_path = storage_path
+        self._storage_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._whatsapp: list[dict[str, Any]] = []
+        self._calls: list[dict[str, Any]] = []
+        self._load()
+
+    def _load(self) -> None:
+        if not self._storage_path.exists():
+            return
+        try:
+            raw = json.loads(self._storage_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                if isinstance(raw.get("whatsapp_messages"), list):
+                    self._whatsapp = raw["whatsapp_messages"][:150]
+                if isinstance(raw.get("call_logs"), list):
+                    self._calls = raw["call_logs"][:150]
+        except Exception as exc:
+            _log.warning("Failed to load comms_hub storage: %s", exc)
+
+    def _save(self) -> None:
+        try:
+            payload = {
+                "whatsapp_messages": self._whatsapp[:150],
+                "call_logs": self._calls[:150],
+                "updated_at": _utc_now_iso(),
+            }
+            self._storage_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        except Exception as exc:
+            _log.warning("Failed to save comms_hub storage: %s", exc)
+
+    def log_whatsapp(
+        self,
+        sender: str,
+        text: str,
+        phone: str = "",
+        direction: str = "incoming",
+        source: str = "iphone",
+    ) -> dict[str, Any]:
+        with self._lock:
+            entry = {
+                "id": f"wa_{uuid.uuid4().hex[:8]}",
+                "kind": "whatsapp",
+                "title": (sender or "Unknown").strip()[:80],
+                "sender": (sender or "Unknown").strip()[:80],
+                "phone": _digits_or_clean(phone),
+                "body": (text or "").strip()[:1000],
+                "direction": (direction or "incoming").strip().lower(),
+                "status": "sent" if direction == "outgoing" else "received",
+                "source": (source or "iphone").strip()[:32],
+                "read": direction == "outgoing",
+                "timestamp": _utc_now_iso(),
+            }
+            self._whatsapp.insert(0, entry)
+            self._whatsapp = self._whatsapp[:150]
+            self._save()
+            return dict(entry)
+
+    def log_call(
+        self,
+        caller: str,
+        phone: str = "",
+        direction: str = "incoming",
+        status: str = "missed",
+        note: str = "",
+        duration_seconds: int = 0,
+        source: str = "iphone",
+    ) -> dict[str, Any]:
+        with self._lock:
+            norm_status = (status or "missed").strip().lower()
+            entry = {
+                "id": f"call_{uuid.uuid4().hex[:8]}",
+                "kind": "call",
+                "title": (caller or phone or "Unknown Caller").strip()[:80],
+                "caller": (caller or phone or "Unknown Caller").strip()[:80],
+                "phone": _digits_or_clean(phone),
+                "body": (note or "").strip()[:1000],
+                "direction": (direction or "incoming").strip().lower(),
+                "status": norm_status,
+                "duration_seconds": max(0, int(duration_seconds or 0)),
+                "source": (source or "iphone").strip()[:32],
+                "read": norm_status not in {"missed", "screened"},
+                "timestamp": _utc_now_iso(),
+            }
+            self._calls.insert(0, entry)
+            self._calls = self._calls[:150]
+            self._save()
+            return dict(entry)
+
+    def get_activity(self, kind: str | None = None, limit: int = 40) -> dict[str, Any]:
+        with self._lock:
+            lim = max(1, min(150, int(limit)))
+            target_kind = (kind or "").strip().lower()
+            wa_list = [dict(x) for x in self._whatsapp]
+            call_list = [dict(x) for x in self._calls]
+
+            if target_kind == "whatsapp":
+                merged = wa_list
+            elif target_kind == "call":
+                merged = call_list
+            else:
+                merged = wa_list + call_list
+                merged.sort(key=lambda item: str(item.get("timestamp") or ""), reverse=True)
+
+            unread_wa = sum(1 for x in wa_list if not x.get("read"))
+            missed_calls = sum(1 for x in call_list if x.get("status") == "missed" and not x.get("read"))
+            screened_calls = sum(1 for x in call_list if x.get("status") in {"screened", "busy_replied"})
+
+            return {
+                "activities": merged[:lim],
+                "whatsapp_messages": wa_list[:lim],
+                "call_logs": call_list[:lim],
+                "summary": {
+                    "unread_whatsapp": unread_wa,
+                    "missed_calls": missed_calls,
+                    "screened_calls": screened_calls,
+                    "total_whatsapp": len(wa_list),
+                    "total_calls": len(call_list),
+                    "total_unread": unread_wa + missed_calls,
+                },
+                "updated_at": _utc_now_iso(),
+            }
+
+    def mark_read(self, kind: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            target = (kind or "").strip().lower()
+            if not target or target == "whatsapp":
+                for item in self._whatsapp:
+                    item["read"] = True
+            if not target or target == "call":
+                for item in self._calls:
+                    item["read"] = True
+            self._save()
+            return self.get_activity(kind=kind)
+
+    def delete_entry(self, entry_id: str) -> bool:
+        with self._lock:
+            before_wa = len(self._whatsapp)
+            self._whatsapp = [x for x in self._whatsapp if x.get("id") != entry_id]
+            if len(self._whatsapp) < before_wa:
+                self._save()
+                return True
+            before_calls = len(self._calls)
+            self._calls = [x for x in self._calls if x.get("id") != entry_id]
+            if len(self._calls) < before_calls:
+                self._save()
+                return True
+            return False
+
+    @staticmethod
+    def build_busy_greeting(caller: str = "", operator_name: str = "Shannu") -> str:
+        op = (operator_name or "Shannu").strip() or "Shannu"
+        who = f" {caller.strip()}" if caller and caller.strip() else ""
+        return (
+            f"Hello{who}, this is ULTRON, {op}'s AI assistant. "
+            f"{op} is busy right now — please leave a message after the tone and I will deliver it to him right away."
+        )
+
+    def trigger_busy_callback(
+        self,
+        caller: str = "",
+        phone: str = "",
+        operator_name: str = "Shannu",
+        custom_message: str = "",
+        send_twilio: bool = False,
+    ) -> dict[str, Any]:
+        """On explicit user command ONLY: prepare busy callback & optionally place a Twilio AI voice call."""
+        spoken = (custom_message or "").strip() or self.build_busy_greeting(caller=caller, operator_name=operator_name)
+        digits = _digits_or_clean(phone)
+        encoded = urllib.parse.quote(spoken)
+
+        entry = self.log_call(
+            caller=caller or digits or "Caller",
+            phone=digits,
+            direction="outgoing",
+            status="busy_replied",
+            note=spoken,
+            source="busy_callback",
+        )
+
+        actions = {
+            "tel_url": f"tel://{digits}" if digits else "tel://",
+            "sms_url": f"sms:{digits}&body={encoded}" if digits else "",
+            "whatsapp_url": f"https://wa.me/{digits.lstrip('+')}?text={encoded}" if digits else "",
+        }
+
+        twilio_sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+        twilio_token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+        twilio_from = os.getenv("TWILIO_FROM_NUMBER", "").strip()
+
+        if send_twilio and digits and twilio_sid and twilio_token and twilio_from:
+            try:
+                twiml = f"<Response><Say voice='Polly.Matthew'>{xml_escape(spoken)}</Say></Response>"
+                form = urllib.parse.urlencode(
+                    {
+                        "To": digits,
+                        "From": twilio_from,
+                        "Twiml": twiml,
+                    }
+                ).encode("utf-8")
+                auth_b64 = base64.b64encode(f"{twilio_sid}:{twilio_token}".encode("utf-8")).decode("ascii")
+                req = urllib.request.Request(
+                    f"https://api.twilio.com/2010-04-01/Accounts/{twilio_sid}/Calls.json",
+                    data=form,
+                    method="POST",
+                    headers={
+                        "Authorization": f"Basic {auth_b64}",
+                        "Content-Type": "application/x-www-form-urlencoded",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=8.0) as resp:
+                    tw_res = json.loads(resp.read().decode("utf-8"))
+                return {
+                    "ok": True,
+                    "mode": "twilio_voice_call",
+                    "call_sid": tw_res.get("sid", ""),
+                    "spoken_message": spoken,
+                    "entry": entry,
+                    "actions": actions,
+                    "activity": self.get_activity(),
+                }
+            except Exception as exc:
+                _log.warning("Twilio busy callback failed (%s); falling back to iPhone assisted links", exc)
+
+        return {
+            "ok": True,
+            "mode": "iphone_assisted",
+            "spoken_message": spoken,
+            "entry": entry,
+            "actions": actions,
+            "activity": self.get_activity(),
+        }
+
+    def format_activity_summary(self) -> str:
+        snap = self.get_activity(limit=5)
+        s = snap["summary"]
+        lines = [
+            f"Recent Comms Activity: {s['total_whatsapp']} WhatsApp ({s['unread_whatsapp']} unread) and {s['total_calls']} calls ({s['missed_calls']} missed)."
+        ]
+        for item in snap["activities"][:4]:
+            kind_lbl = "WhatsApp" if item["kind"] == "whatsapp" else f"Call ({item.get('status', 'logged')})"
+            body = f": {item['body'][:90]}" if item.get("body") else ""
+            lines.append(f"• {kind_lbl} — {item['title']}{body}")
+        return "\n".join(lines)

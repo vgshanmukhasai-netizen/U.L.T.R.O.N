@@ -2,7 +2,11 @@
 
 Native SwiftUI iOS 17+ app built specifically for **iPhone 15** with:
 - **Exact Laptop ULTRON App Icon** (`1024×1024` opaque `AppIcon.png` exported from `assets/ultron.png`).
-- **Exact ULTRON Neural Voice on iPhone**: Speaks using your laptop ULTRON's real Edge TTS bass neural voice (`POST /api/voice/synthesize`, `en-US-ChristopherNeural`, pitch `-7Hz`) over Wi-Fi, and selects the deepest enhanced male iOS voice when offline on 5G.
+- **3-Tier ULTRON Neural Voice on iPhone (Zero Siri)**:
+  1. **PC ULTRON Edge TTS MP3** (`POST /api/voice/synthesize`, `en-US-ChristopherNeural`, `-7Hz`) over Wi-Fi, played cleanly via `AVFileType.mp3` temp file.
+  2. **Gemini 2.5 Flash Cloud Neural Voice** (`gemini-2.5-flash-preview-tts` with `Charon` / `Fenrir` / `Orus` wrapped into WAV) — real ULTRON neural voice even on cellular 5G!
+  3. **Siri-Filtered Deep Offline Voice**: excludes Siri / female defaults and picks deep enhanced male speech with lowered pitch if completely offline.
+- **Bidirectional Device Tracking (iPhone 15 ↔ Windows Laptop)**: Live CoreLocation GPS + MapKit map on iPhone, OpenStreetMap radar + trail in PC ULTRON **Device Tracker**, distance calculation, **Ring My Laptop** (chime + voice alert), **Ring My iPhone** (ping alert), Apple Maps / Google Maps launch, and remote **Lock Laptop**.
 - **Ultra-Low Battery OLED Always-On Screensaver**: Uses true `#000000` OLED black, pauses GPU rotation animations, slows timer ticks to 60s, shifts pixels `±3pt` to prevent burn-in, and dims brightness cleanly (`0.10` -> restores on touch).
 - **Gold & Crimson Concentric HUD Dial + 6 Radial Actions**: Briefing/Calendar, Music (`youtubemusic://` / Apple Music), Voice Mic, Quick Apps & Skills Launchpad, Read WhatsApp, and Study Mode.
 - **Lock Screen & StandBy Widgets (`WidgetKit`)** + **Dynamic Island Live Activity (`ActivityKit`, optional)** + **Siri / Back-Tap / Shortcuts Auto-Start (`AppIntents`)**.
@@ -27,10 +31,9 @@ Native SwiftUI iOS 17+ app built specifically for **iPhone 15** with:
 
 ## Setting Up Phone Features (With iOS Capabilities & Limits)
 
-1. **Pairing & Getting Real ULTRON Voice**:
+1. **Pairing, Wi-Fi vs 5G+, & Real ULTRON Voice**:
    - On your Windows PC ULTRON app: **Settings → iPhone 15 Native Companion Pairing** → Enable **LAN Mobile Bridge** → copy URL & token and restart ULTRON once.
-   - On iPhone 15 **U.L.T.R.O.N → Settings (Gear)**: paste PC URL & token, tap **Test PC Connection**, and keep **Use Exact PC ULTRON Voice** ON.
-   - Add your **Gemini API Key** too so ULTRON works standalone anywhere on 5G.
+   - Note: A `192.168.x.x` PC URL is only reachable while your iPhone 15 is on the **same Wi-Fi network** as your PC. When you are away on **5G+**, ULTRON skips the local PC URL cleanly and runs AI + **Gemini 2.5 Flash Cloud Neural Voice (`Charon`/`Fenrir`/`Orus`)** directly from your Gemini API key!
 
 2. **Ultra-Low Battery OLED Screensaver**:
    - In **U.L.T.R.O.N → Settings**, keep **Keep Screen Always-On** and **Ultra-Low Battery Eco Mode** ON.
@@ -43,14 +46,16 @@ Native SwiftUI iOS 17+ app built specifically for **iPhone 15** with:
      - **Back-Tap**: **iPhone Settings → Accessibility → Touch → Back Tap → Double Tap → Ask ULTRON** (or **Start ULTRON HUD**).
      - **Shortcuts Automation**: Apple **Shortcuts → Automation → Charger Connected / Focus Turned On / When App Opens → Run Immediately → Start ULTRON HUD**.
 
-4. **Answering Incoming Calls**:
-   - *Apple iOS security note*: Apple restricts carrier phone-call interception/auto-answer to iOS system Accessibility & CallKit VoIP apps.
-   - Enable native hands-free answering on iPhone 15: **Settings → Accessibility → Touch → Call Audio Routing → Auto-Answer Calls** (set e.g. `3 seconds`, Speaker/Bluetooth).
-   - You can also tell ULTRON `"call <number>"` or `"text busy <number>"` directly from the HUD.
+4. **On-Command Call Screening & Busy Callback (No Auto-Answering)**:
+   - ULTRON **never answers calls on its own**. Keep iOS **Auto-Answer Calls OFF**.
+   - **During a call (Speaker) or on Missed Call**: Tap **LOGS → Speak Busy & Record** (or say `"tell caller I am busy"` / run the **Busy Call Greeting** Shortcut). ULTRON speaks Shannu's busy greeting, plays a tone, records the caller's message, and logs it into **Calls & WhatsApp Activity**.
+   - **Instant Callback / Busy Reply**: Tap **Call**, **Busy WA**, or **Busy SMS** in the **LOGS** Activity Hub (or **Busy Callback** on PC ULTRON — optionally with Twilio Voice API credentials).
 
-5. **Reading WhatsApp Messages**:
-   - *Apple iOS security note*: iOS sandboxes WhatsApp's local database from other apps.
-   - Three clean supported ways to have ULTRON read WhatsApp messages aloud in ULTRON's voice:
-     1. **Copy & Tap**: Copy any WhatsApp message and tap **Read WhatsApp** (or say `"read whatsapp"`).
-     2. **Share / Shortcuts**: Run the **Read Message with ULTRON** Shortcut (`ultron://read?text=...`), or relay notifications to `POST /api/mobile/messages/ingest` on your PC ULTRON.
-     3. **Live Hands-Free**: **Settings → Siri & Search → Announce Notifications → WhatsApp**.
+5. **Unified WhatsApp Messages & Call Logs Activity Hub**:
+   - Tap **LOGS** on iPhone (or **Calls & WhatsApp** in PC ULTRON) to view recent WhatsApp messages, missed calls, and screened caller transcripts in one timeline.
+   - Use **Paste WA**, `"Read Message with ULTRON"`, `"Log Call to ULTRON"` (`ultron://logcall?caller=...&phone=...`), or `POST /api/comms/calls` & `POST /api/comms/whatsapp` to sync activity live across iPhone 15 and PC.
+
+6. **Seamless Interactive Home Screen & Lock Screen Wallpaper Setup**:
+   - Open **U.L.T.R.O.N → Settings (Gear) → Home Screen & Lock Screen Wallpaper** and tap **Save Seamless Home Screen Wallpaper** and **Save Matching Lock Screen Wallpaper** (`1179×2556` OLED black).
+   - Set those in **iPhone Wallpaper**, then long-press your **Home Screen → `+` → U.L.T.R.O.N HUD (Large or Medium)** — the pure `#000000` edges blend invisibly so the interactive Gold & Crimson AI dial sits directly on your Home Screen.
+   - *(Sideloading tip)*: Free Apple ID Sideloadly certificates can strip app extensions unless kept signed with **AltStore** or an Apple Developer Team in Xcode.

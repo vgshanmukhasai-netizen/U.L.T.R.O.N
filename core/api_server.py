@@ -39,6 +39,8 @@ from core.action_agent import ActionAgent, strip_action_markup
 from core.action_predictor import ActionPredictor, is_safe_for_auto_execution
 from core.autonomous_tasks import AutonomousManager
 from core.brain import ChatMessage, ProviderPreference, UltronBrain
+from core.comms_hub import CommsHub
+from core.device_tracker import DeviceTracker
 from core.events import Event, EventBus, EventType
 from core.google_workspace import GoogleWorkspaceService, update_env_file
 from core.instant_dataset import InstantDatasetEngine
@@ -280,6 +282,62 @@ class GeminiConfigureRequest(BaseModel):
     verify: bool = True
 
 
+class DeviceCheckinRequest(BaseModel):
+    device_id: str = "iphone-15-shannu"
+    name: str = "Shannu's iPhone 15"
+    platform: str = "ios"
+    lat: float | None = None
+    lon: float | None = None
+    accuracy_m: float | None = None
+    address: str = ""
+    location_source: str = "CoreLocation GPS"
+    battery_percent: int | None = None
+    is_charging: bool | None = None
+    network_name: str = ""
+    local_ip: str = ""
+    status: str = "online"
+
+
+class DeviceRingRequest(BaseModel):
+    target_device_id: str = "windows-laptop"
+    message: str = ""
+
+
+class DeviceCommandRequest(BaseModel):
+    target_device_id: str
+    action: str = "ring"
+    message: str = ""
+
+
+class CommsWhatsappRequest(BaseModel):
+    sender: str
+    text: str
+    phone: str = ""
+    direction: str = "incoming"
+    source: str = "iphone"
+
+
+class CommsCallRequest(BaseModel):
+    caller: str
+    phone: str = ""
+    direction: str = "incoming"
+    status: str = "missed"
+    note: str = ""
+    duration_seconds: int = 0
+    source: str = "iphone"
+
+
+class CommsBusyCallbackRequest(BaseModel):
+    caller: str = ""
+    phone: str = ""
+    custom_message: str = ""
+    send_twilio: bool = False
+
+
+class CommsReadRequest(BaseModel):
+    kind: str | None = None
+
+
 def _default_agents() -> list[dict[str, Any]]:
     return [
         {
@@ -404,6 +462,11 @@ class UltronService:
             else self.settings.data_dir
         )
         tasks_path = data_root / "scheduled_tasks.json"
+        self.device_tracker = DeviceTracker(
+            storage_path=data_root / "device_tracker.json",
+            allow_network_geo=start_warmup,
+        )
+        self.comms_hub = CommsHub(storage_path=data_root / "comms_hub.json")
         self.tutor_engine = TutorEngine(curriculum_path=data_root / "ultron_curriculum.json")
         if hasattr(self.brain, "set_tutor_engine"):
             self.brain.set_tutor_engine(self.tutor_engine)
@@ -1568,6 +1631,87 @@ class UltronService:
             self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg}
 
+        if norm_cmd in {
+            "open device tracker",
+            "device tracker",
+            "track devices",
+            "track my phone",
+            "track my iphone",
+            "where is my phone",
+            "where is my iphone",
+            "find my phone",
+            "find my iphone",
+        }:
+            self.broadcast({"type": "navigate", "page": "tracker"})
+            self.emit_neural_pulse("ultron_core", "os_control", "Device Tracker synced", "signal", 1.1)
+            reply_text = self.device_tracker.format_tracking_reply("iphone")
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "TRACKER · IPHONE 15",
+                "provider": "tracker",
+                "model": "device-tracker",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "registry": self.device_tracker.get_registry()}
+
+        if norm_cmd in {
+            "ring my phone",
+            "ring my iphone",
+            "ping my phone",
+            "ping my iphone",
+            "beep my phone",
+        }:
+            mobile = self.device_tracker.get_primary_mobile()
+            target_id = mobile["device_id"] if mobile else "iphone-15-shannu"
+            cmd = self.execute_device_command(target_id, "ring", "Locator ping from Shannu's Windows PC")
+            reply_text = (
+                f"Locator ping queued for {mobile['name']}! Your iPhone will chime and speak as soon as ULTRON syncs."
+                if mobile
+                else "Locator ping queued for your iPhone 15! Open U.L.T.R.O.N on iPhone (or tap Track -> Sync Now) to receive the chime."
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "TRACKER · PING SENT",
+                "provider": "tracker",
+                "model": "device-locator",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, **cmd}
+
+        if norm_cmd in {
+            "open activity hub",
+            "recent activities",
+            "show call logs",
+            "my call logs",
+            "recent calls",
+            "missed calls",
+            "whatsapp activity",
+            "calls and whatsapp",
+        }:
+            self.broadcast({"type": "navigate", "page": "comms"})
+            self.emit_neural_pulse("ultron_core", "os_control", "Comms Activity Hub opened", "signal", 1.0)
+            reply_text = self.comms_hub.format_activity_summary()
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "COMMS · WHATSAPP & CALLS",
+                "provider": "comms",
+                "model": "comms-hub",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "activity": self.comms_hub.get_activity()}
+
         if norm_cmd in {"run tutor audit", "tutor audit", "grade ultron", "check ultron mastery"}:
             audit = self.tutor_engine.run_mastery_audit(self)
             recs = "\n".join(f"- {r}" for r in audit.recommendations)
@@ -2220,6 +2364,8 @@ class UltronService:
             },
             "vision": vision_status,
             "google": self.google_workspace.get_status(),
+            "devices": self.device_tracker.get_registry(refresh_laptop=False),
+            "comms": self.comms_hub.get_activity(limit=5)["summary"],
             "predictor": {
                 "predictions": preds,
                 "metrics": self.action_predictor.get_metrics(),
@@ -2631,7 +2777,7 @@ class UltronService:
         return {"ok": True, **self.get_mobile_pairing_status(include_token=True)}
 
     def ingest_mobile_message(self, app: str, sender: str, text: str) -> dict[str, Any]:
-        """Store an incoming iPhone message relay item (e.g., WhatsApp) for ULTRON readout."""
+        """Store an incoming iPhone message relay item (e.g., WhatsApp) for ULTRON readout & Comms Hub."""
         entry = {
             "id": uuid.uuid4().hex[:8],
             "app": (app or "whatsapp").strip().lower(),
@@ -2641,6 +2787,14 @@ class UltronService:
         }
         with self._lock:
             self._mobile_messages.appendleft(entry)
+        if entry["app"] == "whatsapp":
+            self.comms_hub.log_whatsapp(
+                sender=entry["sender"],
+                text=entry["text"],
+                direction="incoming",
+                source="relay",
+            )
+            self.broadcast({"type": "comms_update", "activity": self.comms_hub.get_activity()})
         self.record_activity(f"Relayed {entry['app'].title()} message from {entry['sender']}", "system")
         return entry
 
@@ -2652,6 +2806,65 @@ class UltronService:
             target = app.strip().lower()
             items = [item for item in items if item.get("app") == target]
         return items[: max(1, min(30, int(limit)))]
+
+    def ring_laptop_beacon(self, message: str = "") -> dict[str, Any]:
+        """Wake the Windows laptop HUD, play a locator chime, and speak a beacon alert."""
+        if self._is_sleeping:
+            self.wake_from_sleep(source="locator_beacon", announce=False)
+        if self._on_summon is not None:
+            try:
+                self._on_summon()
+            except Exception:
+                pass
+        self.broadcast({"type": "summon", "reason": "locator_beacon"})
+
+        if os.name == "nt":
+            def _chime() -> None:
+                try:
+                    import winsound
+
+                    for freq, dur in ((880, 180), (1175, 180), (1480, 260)):
+                        winsound.Beep(freq, dur)
+                        time.sleep(0.06)
+                except Exception:
+                    pass
+
+            threading.Thread(target=_chime, daemon=True, name="ultron-laptop-beacon").start()
+
+        spoken_text = message.strip() or "Locator beacon activated! Your Windows laptop is right here, Shannu."
+        if self.tts.enabled:
+            mp3_path, clean = self.tts.prepare_audio(spoken_text)
+            self.tts.speak_prepared_async(mp3_path, clean)
+
+        self.record_activity("Laptop locator beacon activated", "system")
+        return {"ok": True, "device_id": "windows-laptop", "spoken": spoken_text}
+
+    def execute_device_command(self, target_device_id: str, action: str, message: str = "") -> dict[str, Any]:
+        """Execute a tracking/locator command on the Windows laptop or queue one for the paired iPhone."""
+        target = (target_device_id or "windows-laptop").strip()
+        act = (action or "ring").strip().lower()
+        win = str(self.screen_watcher.get_status().get("active_window") or "")
+
+        result_payload: dict[str, Any]
+        if target in {"windows-laptop", "laptop", "pc"}:
+            if act == "lock_laptop":
+                lock_res = self.controller.lock_screen()
+                self.record_activity("Laptop locked remotely from iPhone tracker", "security")
+                result_payload = {"ok": bool(lock_res.success), "action": act, "detail": lock_res.message}
+            elif act == "locate":
+                laptop = self.device_tracker.refresh_laptop_status(active_window=win, force_geo=True)
+                result_payload = {"ok": True, "action": act, "laptop": laptop}
+            else:
+                beacon = self.ring_laptop_beacon(message=message)
+                result_payload = {"ok": True, "action": "ring", **beacon}
+        else:
+            cmd = self.device_tracker.queue_command(target_device_id=target, action=act, message=message)
+            self.record_activity(f"Queued '{act}' command for {target}", "system")
+            result_payload = {"ok": True, "action": act, "queued": True, "command": cmd}
+
+        registry = self.device_tracker.get_registry(refresh_laptop=False, active_window=win)
+        self.broadcast({"type": "device_update", "registry": registry})
+        return {**result_payload, "registry": registry}
 
     def shutdown(self) -> None:
         self.screen_watcher.stop()
@@ -3222,6 +3435,118 @@ def create_app(
             svc.emit_neural_pulse("ultron_core", "llm_brain", f"Shifted to {res.get('model')}", "cognition", 1.2)
         svc.broadcast({"type": "telemetry", "data": await asyncio.to_thread(svc.get_telemetry_payload)})
         return res
+
+    @app.get("/api/devices/registry")
+    async def api_devices_registry(refresh: bool = False) -> dict[str, Any]:
+        win = str(svc.screen_watcher.get_status().get("active_window") or "")
+        return await asyncio.to_thread(svc.device_tracker.get_registry, refresh, win)
+
+    @app.post("/api/devices/checkin")
+    async def api_devices_checkin(req: DeviceCheckinRequest, request: Request) -> dict[str, Any]:
+        payload = req.model_dump()
+        if not payload.get("local_ip") and request.client:
+            payload["local_ip"] = request.client.host
+        res = await asyncio.to_thread(svc.device_tracker.checkin_device, payload)
+        svc.emit_neural_pulse(
+            "ultron_core",
+            "os_control",
+            f"iPhone check-in: {res['device'].get('name')}",
+            "signal",
+            0.9,
+        )
+        registry = await asyncio.to_thread(svc.device_tracker.get_registry, False)
+        svc.broadcast({"type": "device_update", "registry": registry})
+        return {**res, "registry": registry}
+
+    @app.post("/api/devices/refresh-laptop")
+    async def api_devices_refresh_laptop() -> dict[str, Any]:
+        win = str(svc.screen_watcher.get_status().get("active_window") or "")
+        registry = await asyncio.to_thread(svc.device_tracker.get_registry, True, win)
+        svc.broadcast({"type": "device_update", "registry": registry})
+        return {"ok": True, "registry": registry}
+
+    @app.post("/api/devices/ring")
+    async def api_devices_ring(req: DeviceRingRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.execute_device_command, req.target_device_id, "ring", req.message)
+
+    @app.post("/api/devices/command")
+    async def api_devices_command(req: DeviceCommandRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.execute_device_command, req.target_device_id, req.action, req.message)
+
+    @app.post("/api/devices/commands/{cmd_id}/ack")
+    async def api_devices_command_ack(cmd_id: str) -> dict[str, Any]:
+        acked = await asyncio.to_thread(svc.device_tracker.ack_command, cmd_id)
+        if not acked:
+            raise HTTPException(status_code=404, detail="Command not found")
+        registry = await asyncio.to_thread(svc.device_tracker.get_registry, False)
+        svc.broadcast({"type": "device_update", "registry": registry})
+        return {"ok": True, "registry": registry}
+
+    @app.get("/api/comms/activity")
+    async def api_comms_activity(kind: str | None = None, limit: int = 40) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.comms_hub.get_activity, kind, limit)
+
+    @app.post("/api/comms/whatsapp")
+    async def api_comms_log_whatsapp(req: CommsWhatsappRequest) -> dict[str, Any]:
+        entry = await asyncio.to_thread(
+            svc.comms_hub.log_whatsapp,
+            req.sender,
+            req.text,
+            req.phone,
+            req.direction,
+            req.source,
+        )
+        svc.record_activity(f"WhatsApp logged: {entry['title']}", "system")
+        activity = await asyncio.to_thread(svc.comms_hub.get_activity)
+        svc.broadcast({"type": "comms_update", "activity": activity})
+        return {"ok": True, "entry": entry, "activity": activity}
+
+    @app.post("/api/comms/calls")
+    async def api_comms_log_call(req: CommsCallRequest) -> dict[str, Any]:
+        entry = await asyncio.to_thread(
+            svc.comms_hub.log_call,
+            req.caller,
+            req.phone,
+            req.direction,
+            req.status,
+            req.note,
+            req.duration_seconds,
+            req.source,
+        )
+        svc.record_activity(f"Call logged ({entry['status']}): {entry['title']}", "system")
+        activity = await asyncio.to_thread(svc.comms_hub.get_activity)
+        svc.broadcast({"type": "comms_update", "activity": activity})
+        return {"ok": True, "entry": entry, "activity": activity}
+
+    @app.post("/api/comms/busy-callback")
+    async def api_comms_busy_callback(req: CommsBusyCallbackRequest) -> dict[str, Any]:
+        profile = await asyncio.to_thread(svc.memory_manager.get_profile)
+        res = await asyncio.to_thread(
+            svc.comms_hub.trigger_busy_callback,
+            req.caller,
+            req.phone,
+            profile.operator_name or "Shannu",
+            req.custom_message,
+            req.send_twilio,
+        )
+        svc.record_activity(f"Busy callback prepared for {req.caller or req.phone or 'Caller'}", "system")
+        svc.broadcast({"type": "comms_update", "activity": res["activity"]})
+        return res
+
+    @app.post("/api/comms/read")
+    async def api_comms_mark_read(req: CommsReadRequest) -> dict[str, Any]:
+        activity = await asyncio.to_thread(svc.comms_hub.mark_read, req.kind)
+        svc.broadcast({"type": "comms_update", "activity": activity})
+        return {"ok": True, "activity": activity}
+
+    @app.delete("/api/comms/{entry_id}")
+    async def api_comms_delete(entry_id: str) -> dict[str, Any]:
+        removed = await asyncio.to_thread(svc.comms_hub.delete_entry, entry_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Activity entry not found")
+        activity = await asyncio.to_thread(svc.comms_hub.get_activity)
+        svc.broadcast({"type": "comms_update", "activity": activity})
+        return {"ok": True, "activity": activity}
 
     @app.post("/api/research")
     async def api_research(req: ResearchRequest) -> dict[str, Any]:
