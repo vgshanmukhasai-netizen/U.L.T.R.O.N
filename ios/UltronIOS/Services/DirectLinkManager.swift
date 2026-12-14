@@ -186,7 +186,7 @@ final class DirectLinkManager: NSObject, ObservableObject {
             }
             directStatusLabel = "DIRECT LIVE (\(latencyMs)ms)"
         case "direct_hello", "device_live_update":
-            if let regObj = json["registry"],
+            if let regObj = json["registry"] as? [String: Any],
                let regData = try? JSONSerialization.data(withJSONObject: regObj),
                let snap = try? JSONDecoder().decode(DeviceRegistrySnapshot.self, from: regData) {
                 onLiveRegistry?(snap)

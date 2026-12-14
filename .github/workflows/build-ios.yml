@@ -1,30 +1,71 @@
-name: Build U.L.T.R.O.N iOS
+name: Build ULTRON iOS (.ipa)
 
 on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS GitHub Actions runner
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-latest
   push:
     branches:
       - main
-  workflow_dispatch:
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-ipa:
-    runs-on: macos-latest
-
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode.app
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-      - name: Build iOS
+      - name: Generate full Xcode project (App + WidgetKit)
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned Release app bundle
+        working-directory: ios
         run: |
-          cd ios
-          xcodebuild \
+          set -o pipefail
+          if ! xcodebuild \
             -project UltronIOS.xcodeproj \
             -scheme UltronIOS \
             -configuration Release \
-            -sdk iphoneos \
             -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build 2>&1 | tee xcodebuild.log; then
+            echo "=== SWIFT / XCODE ERRORS ==="
+            grep -n -E "error:|fatal error:" xcodebuild.log | head -n 80 || true
+            exit 1
+          fi
+
+      - name: Package unsigned ULTRON-iOS.ipa
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/UltronIOS.app Payload/
+          zip -qry ULTRON-iOS.ipa Payload
+          ls -lh ULTRON-iOS.ipa
+
+      - name: Upload ULTRON-iOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ULTRON-iOS-ipa
+          path: ios/ULTRON-iOS.ipa
