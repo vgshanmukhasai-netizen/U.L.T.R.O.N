@@ -134,15 +134,17 @@ final class UltronFeatureStore: ObservableObject {
         tasks.insert(task, at: 0)
         saveTasks()
 
+        let taskId = task.id
+        let taskTitle = task.title
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = "U.L.T.R.O.N Reminder"
-            content.body = task.title
+            content.body = taskTitle
             content.sound = .default
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(5, safeDelay * 60.0), repeats: false)
-            let req = UNNotificationRequest(identifier: task.id, content: content, trigger: trigger)
+            let req = UNNotificationRequest(identifier: taskId, content: content, trigger: trigger)
             center.add(req)
         }
         return task

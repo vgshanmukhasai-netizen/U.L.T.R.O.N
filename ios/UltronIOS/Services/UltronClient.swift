@@ -1101,7 +1101,7 @@ final class UltronClient {
         // Direct 5G+ ArXiv Atom feed fallback
         let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
         guard let url = URL(string: "https://export.arxiv.org/api/query?search_query=all:\(encoded)&start=0&max_results=5"),
-              let (data, resp) = try? await cloudSession.data(for: url),
+              let (data, resp) = try? await cloudSession.data(from: url),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let xml = String(data: data, encoding: .utf8) else {
             return []

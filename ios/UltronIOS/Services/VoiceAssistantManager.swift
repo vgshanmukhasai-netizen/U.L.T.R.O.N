@@ -3,6 +3,10 @@ import AVFoundation
 import Foundation
 import Speech
 
+private final class AudioTapThrottle: @unchecked Sendable {
+    var lastEmitAt: TimeInterval = 0
+}
+
 @MainActor
 final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @Published var isListening: Bool = false
@@ -76,10 +80,7 @@ final class VoiceAssistantManager: NSObject, ObservableObject, AVSpeechSynthesiz
 
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
-            final class TapThrottle: @unchecked Sendable {
-                var lastEmitAt: TimeInterval = 0
-            }
-            let throttle = TapThrottle()
+            let throttle = AudioTapThrottle()
             inputNode.removeTap(onBus: 0)
             inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
                 req.append(buffer)

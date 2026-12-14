@@ -13,7 +13,7 @@ private struct DialStaticRingsView: View, Equatable {
     let ecoActive: Bool
     let isListening: Bool
 
-    static func == (lhs: DialStaticRingsView, rhs: DialStaticRingsView) -> Bool {
+    nonisolated static func == (lhs: DialStaticRingsView, rhs: DialStaticRingsView) -> Bool {
         lhs.ecoActive == rhs.ecoActive && lhs.isListening == rhs.isListening
     }
 

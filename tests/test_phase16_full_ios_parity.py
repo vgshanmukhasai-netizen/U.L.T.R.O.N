@@ -70,6 +70,8 @@ def test_full_ultron_os_feature_parity_on_ios() -> None:
         "fetchTasksFromPC",
     ):
         assert api_fn in client_src, f"Missing UltronClient parity hook: {api_fn}"
+    assert "cloudSession.data(from: url)" in client_src
+    assert "cloudSession.data(for: url)" not in client_src
 
     cmd_src = cmd_center_path.read_text(encoding="utf-8")
     assert "PhotosPicker" in cmd_src
@@ -77,6 +79,15 @@ def test_full_ultron_os_feature_parity_on_ios() -> None:
     assert "RndEngineeringParityPanel" in cmd_src
     assert "AutomationParityPanel" in cmd_src
     assert "MonitorParityPanel" in cmd_src
+    assert "PcControlItem" in cmd_src
+    assert r"id: \.0" not in cmd_src
+
+    dial_src = (ios_root / "UltronIOS" / "Views" / "UltronCoreDialView.swift").read_text(encoding="utf-8")
+    assert "nonisolated static func ==" in dial_src
+
+    voice_src = (ios_root / "UltronIOS" / "Services" / "VoiceAssistantManager.swift").read_text(encoding="utf-8")
+    assert "private final class AudioTapThrottle" in voice_src
+    assert "final class TapThrottle" not in voice_src
 
     app_src = (ios_root / "UltronIOS" / "UltronIOSApp.swift").read_text(encoding="utf-8")
     assert "showCommandCenterSheet" in app_src

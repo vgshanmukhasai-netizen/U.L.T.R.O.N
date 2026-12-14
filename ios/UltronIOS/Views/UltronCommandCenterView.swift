@@ -5,6 +5,9 @@ import UIKit
 struct UltronCommandCenterView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @State private var lessonTitle: String = ""
+    @State private var lessonRule: String = ""
+    @State private var newFactText: String = ""
 
     var body: some View {
         NavigationStack {
@@ -245,9 +248,6 @@ struct UltronCommandCenterView: View {
 
     // MARK: - 3. Tutor Studio
 
-    @State private var lessonTitle: String = ""
-    @State private var lessonRule: String = ""
-
     private var tutorModule: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -343,8 +343,6 @@ struct UltronCommandCenterView: View {
 
     // MARK: - 4. Memory Graph
 
-    @State private var newFactText: String = ""
-
     private var memoryModule: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("PERMANENT MEMORY GRAPH (\(appState.features.memoryFacts.count))")
@@ -427,7 +425,9 @@ private struct VisionParityPanel: View {
                         if let raw = try? await item.loadTransferable(type: Data.self),
                            let uiImg = UIImage(data: raw),
                            let jpeg = uiImg.jpegData(compressionQuality: 0.72) {
-                            previewImageData = jpeg
+                            await MainActor.run {
+                                previewImageData = jpeg
+                            }
                         }
                     }
                 }
@@ -752,21 +752,29 @@ private struct TasksParityPanel: View {
 
 // MARK: - 9. PC Remote Control & Automation Panel
 
+private struct PcControlItem: Identifiable {
+    let id: String
+    let label: String
+    let icon: String
+    let action: String
+    let target: String
+}
+
 private struct AutomationParityPanel: View {
     @EnvironmentObject private var appState: AppState
     @State private var feedback: String = ""
 
-    private let pcControls: [(String, String, String, String)] = [
-        ("Vol +", "speaker.wave.3.fill", "volume_up", ""),
-        ("Vol -", "speaker.wave.1.fill", "volume_down", ""),
-        ("Mute", "speaker.slash.fill", "volume_mute", ""),
-        ("Play/Pause", "playpause.fill", "media_play_pause", ""),
-        ("Next Song", "forward.fill", "media_next", ""),
-        ("YT Music", "music.note", "play_yt_music", "focus music"),
-        ("Chrome", "globe", "open_app", "chrome"),
-        ("VS Code", "chevron.left.forwardslash.chevron.right", "open_app", "code"),
-        ("Lock PC", "lock.fill", "lock_screen", ""),
-        ("Sleep PC", "moon.fill", "sleep_pc", ""),
+    private let pcControls: [PcControlItem] = [
+        PcControlItem(id: "Vol +", label: "Vol +", icon: "speaker.wave.3.fill", action: "volume_up", target: ""),
+        PcControlItem(id: "Vol -", label: "Vol -", icon: "speaker.wave.1.fill", action: "volume_down", target: ""),
+        PcControlItem(id: "Mute", label: "Mute", icon: "speaker.slash.fill", action: "volume_mute", target: ""),
+        PcControlItem(id: "Play/Pause", label: "Play/Pause", icon: "playpause.fill", action: "media_play_pause", target: ""),
+        PcControlItem(id: "Next Song", label: "Next Song", icon: "forward.fill", action: "media_next", target: ""),
+        PcControlItem(id: "YT Music", label: "YT Music", icon: "music.note", action: "play_yt_music", target: "focus music"),
+        PcControlItem(id: "Chrome", label: "Chrome", icon: "globe", action: "open_app", target: "chrome"),
+        PcControlItem(id: "VS Code", label: "VS Code", icon: "chevron.left.forwardslash.chevron.right", action: "open_app", target: "code"),
+        PcControlItem(id: "Lock PC", label: "Lock PC", icon: "lock.fill", action: "lock_screen", target: ""),
+        PcControlItem(id: "Sleep PC", label: "Sleep PC", icon: "moon.fill", action: "sleep_pc", target: ""),
     ]
 
     var body: some View {
@@ -776,18 +784,18 @@ private struct AutomationParityPanel: View {
                 .foregroundColor(UltronTheme.goldBright)
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 9)], spacing: 9) {
-                ForEach(pcControls, id: \.0) { label, icon, act, target in
+                ForEach(pcControls) { ctrl in
                     Button {
                         Task {
-                            let (_, msg) = await appState.client.executePCAutomation(action: act, target: target, settings: appState.settings)
+                            let (_, msg) = await appState.client.executePCAutomation(action: ctrl.action, target: ctrl.target, settings: appState.settings)
                             feedback = msg
                         }
                     } label: {
                         VStack(spacing: 6) {
-                            Image(systemName: icon)
+                            Image(systemName: ctrl.icon)
                                 .font(.system(size: 16))
-                                .foregroundColor(act == "lock_screen" || act == "sleep_pc" ? UltronTheme.crimsonBright : UltronTheme.goldBright)
-                            Text(label)
+                                .foregroundColor(ctrl.action == "lock_screen" || ctrl.action == "sleep_pc" ? UltronTheme.crimsonBright : UltronTheme.goldBright)
+                            Text(ctrl.label)
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundColor(UltronTheme.textPrimary)
                         }

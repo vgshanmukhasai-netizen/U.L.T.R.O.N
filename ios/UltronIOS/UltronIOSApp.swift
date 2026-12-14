@@ -243,7 +243,7 @@ final class AppState: ObservableObject {
         phase = .speaking
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             Task { @MainActor in
-                await voice.speakWithUltronVoice(greeting, client: client, settings: settings, pcOnline: pcOnline) {
+                await self.voice.speakWithUltronVoice(greeting, client: self.client, settings: self.settings, pcOnline: self.pcOnline) {
                     cont.resume()
                 }
             }
@@ -331,7 +331,9 @@ final class AppState: ObservableObject {
         async let briefingTask = client.fetchGoogleBriefingFromPC(settings: settings)
         async let sysTask = client.fetchPCTelemetry(settings: settings)
 
-        let (pcFacts, (pcLessons, pcSkills), pcTasks, (pcEmails, pcEvents), pcSys) = await (memTask, tutorTask, tasksTask, briefingTask, sysTask)
+        let (pcFacts, tutorPair, pcTasks, briefingPair, pcSys) = await (memTask, tutorTask, tasksTask, briefingTask, sysTask)
+        let (pcLessons, pcSkills) = tutorPair
+        let (pcEmails, pcEvents) = briefingPair
         for fact in pcFacts {
             features.addMemoryFact(fact)
         }
