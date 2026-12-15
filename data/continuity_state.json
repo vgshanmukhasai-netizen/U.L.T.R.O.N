@@ -1,0 +1,19 @@
+{
+  "active_protocol_id": "sovereign_default",
+  "tunnel": {
+    "enabled": false,
+    "provider": "tailscale",
+    "remote_url": "",
+    "updated_at": "2026-12-14T18:44:26.612082+00:00"
+  },
+  "proximity": {
+    "enabled": false,
+    "away_distance_meters": 60.0,
+    "last_state": "near",
+    "last_distance_meters": 4826.99,
+    "last_event": "",
+    "last_event_at": null
+  },
+  "clipboard": [],
+  "missions": []
+}

@@ -146,6 +146,7 @@ enum UltronFeatureModule: String, CaseIterable, Identifiable {
     case comms = "Calls/WA"
     case continuity = "Continuity"
     case desk = "Desk HUD"
+    case remoteDesk = "AnyDesk"
 
     var id: String { rawValue }
 
@@ -166,6 +167,7 @@ enum UltronFeatureModule: String, CaseIterable, Identifiable {
         case .comms: return "phone.bubble.left.fill"
         case .continuity: return "antenna.radiowaves.left.and.right"
         case .desk: return "dock.rectangle"
+        case .remoteDesk: return "display.2"
         }
     }
 }

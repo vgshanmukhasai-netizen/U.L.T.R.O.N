@@ -40,6 +40,7 @@ final class AppState: ObservableObject {
     let haptics = NeuralHapticsEngine()
     let directLink = DirectLinkManager()
     let hardwareTrigger = HardwareButtonTrigger()
+    let screenMirror = ScreenStreamManager()
 
     private var savedBrightness: CGFloat?
     private var lastStatusRefreshAt: Date = .distantPast
@@ -93,6 +94,9 @@ final class AppState: ObservableObject {
             self?.playHaptic(.lockOn)
             self?.messages.append(UltronMessage(role: .assistant, content: "Voicemail note from \(callerName) saved to PC Database.", badge: "VOICEMAIL · DB"))
         }
+        directLink.onIphoneRemoteAction = { [weak self] action, target, text in
+            self?.handleIphoneRemoteAction(action: action, target: target, text: text)
+        }
         if settings.volumeButtonVoicemailTrigger {
             hardwareTrigger.start { [weak self] in
                 guard let self, self.settings.volumeButtonVoicemailTrigger, !self.voice.isListening else { return }
@@ -107,6 +111,73 @@ final class AppState: ObservableObject {
             configureHardwareAndDirectCallbacks()
         } else {
             hardwareTrigger.stop()
+        }
+    }
+
+    func startMirroringIphoneToPC(fps: Double = 2.0) {
+        playHaptic(.lockOn)
+        screenMirror.start(fps: fps) { [weak self] b64, width, height in
+            guard let self else { return }
+            if self.directLink.isDirectConnected {
+                await self.directLink.sendIphoneFrame(base64: b64, width: width, height: height)
+            } else {
+                _ = await self.client.pushIphoneMirrorFrame(
+                    settings: self.settings,
+                    base64: b64,
+                    width: width,
+                    height: height
+                )
+            }
+        }
+        Task {
+            _ = await self.client.setRemoteDeskSession(settings: self.settings, iphoneMirrorActive: true)
+        }
+    }
+
+    func stopMirroringIphoneToPC() {
+        screenMirror.stop()
+        Task {
+            _ = await self.client.setRemoteDeskSession(settings: self.settings, iphoneMirrorActive: false)
+        }
+    }
+
+    func handleIphoneRemoteAction(action: String, target: String, text: String) {
+        let act = action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch act {
+        case "start_mirror":
+            startMirroringIphoneToPC()
+        case "stop_mirror":
+            stopMirroringIphoneToPC()
+        case "open_whatsapp":
+            _ = PhoneActionRouter.openScheme("whatsapp://")
+        case "open_yt_music":
+            _ = PhoneActionRouter.openMusic()
+        case "open_maps":
+            _ = PhoneActionRouter.openScheme("maps://")
+        case "open_url":
+            let clean = target.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let url = URL(string: clean), !clean.isEmpty {
+                UIApplication.shared.open(url)
+            }
+        case "voice_assist":
+            setScreensaverDimmed(false)
+            if !voice.isListening {
+                toggleVoiceCapture()
+            }
+        case "ring_iphone":
+            playHaptic(.alert)
+            voice.playBusyTone()
+            setScreensaverDimmed(false)
+        case "speak":
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty {
+                Task { await self.speakReply(clean) }
+            }
+        case "open_anydesk":
+            selectedFeatureModule = .remoteDesk
+            showCommandCenterSheet = true
+        default:
+            break
         }
     }
 
@@ -848,12 +919,33 @@ final class AppState: ObservableObject {
             "open desk console": .desk,
             "desk console": .desk,
             "standby desk": .desk,
+            "open remote desktop": .remoteDesk,
+            "open anydesk": .remoteDesk,
+            "remote desktop": .remoteDesk,
+            "control my pc": .remoteDesk,
+            "control laptop": .remoteDesk,
         ]
         if let targetMod = moduleRoutes[norm] {
             selectedFeatureModule = targetMod
             showCommandCenterSheet = true
             let reply = "Opening \(targetMod.rawValue) in ULTRON OS Suite, \(settings.operatorName)."
             messages.append(UltronMessage(role: .assistant, content: reply, badge: "SUITE · \(targetMod.rawValue.uppercased())"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+        if norm == "mirror my iphone" || norm == "mirror iphone" || norm == "start iphone mirror" {
+            startMirroringIphoneToPC()
+            selectedFeatureModule = .remoteDesk
+            showCommandCenterSheet = true
+            let reply = "Mirroring your iPhone 15 ULTRON screen to your Windows laptop now, \(settings.operatorName)."
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "ANYDESK · MIRROR"))
+            if shouldSpeak { await speakReply(reply) } else { phase = .idle }
+            return
+        }
+        if norm == "stop mirroring" || norm == "stop iphone mirror" {
+            stopMirroringIphoneToPC()
+            let reply = "Stopped iPhone screen mirroring to PC, \(settings.operatorName)."
+            messages.append(UltronMessage(role: .assistant, content: reply, badge: "ANYDESK · STOPPED"))
             if shouldSpeak { await speakReply(reply) } else { phase = .idle }
             return
         }

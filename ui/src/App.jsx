@@ -22,6 +22,7 @@ import TutorPage from './pages/TutorPage.jsx';
 import DeviceTrackerPage from './pages/DeviceTrackerPage.jsx';
 import CommsActivityPage from './pages/CommsActivityPage.jsx';
 import ContinuityHubPage from './pages/ContinuityHubPage.jsx';
+import RemoteDesktopPage from './pages/RemoteDesktopPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
 import AgentsPage from './pages/AgentsPage.jsx';
 import MemoryPage from './pages/MemoryPage.jsx';
@@ -78,6 +79,8 @@ export default function App() {
   const [deviceRegistry, setDeviceRegistry] = useState(null);
   const [commsActivity, setCommsActivity] = useState(null);
   const [continuitySnapshot, setContinuitySnapshot] = useState(null);
+  const [remoteDeskStatus, setRemoteDeskStatus] = useState(null);
+  const [iphoneMirrorFrame, setIphoneMirrorFrame] = useState(null);
 
   const wsRef = useRef(null);
   const morphTimerRef = useRef(null);
@@ -229,6 +232,20 @@ export default function App() {
               ...(prev || {}),
               clipboard_latest: payload.latest,
             }));
+          } else if (payload.type === 'remotedesk_status' && payload.status) {
+            setRemoteDeskStatus(payload.status);
+          } else if (payload.type === 'remotedesk_iphone_frame') {
+            setIphoneMirrorFrame({
+              has_frame: true,
+              image_b64: payload.image_b64 || '',
+              width: payload.width || 0,
+              height: payload.height || 0,
+              timestamp: payload.timestamp || 0,
+              frame_count: payload.frame_count || 0,
+            });
+            if (payload.status) {
+              setRemoteDeskStatus(payload.status);
+            }
           } else if (payload.type === 'power_state') {
             setSleeping(Boolean(payload.sleeping));
           } else if (payload.type === 'activity' && payload.activity) {
@@ -533,6 +550,15 @@ export default function App() {
                   backendLive={backendLive}
                   continuitySnapshot={continuitySnapshot}
                   onSnapshotUpdate={setContinuitySnapshot}
+                />
+              )}
+              {activePage === 'remotedesk' && (
+                <RemoteDesktopPage
+                  backendLive={backendLive}
+                  remoteDeskStatus={remoteDeskStatus}
+                  iphoneMirrorFrame={iphoneMirrorFrame}
+                  onStatusUpdate={setRemoteDeskStatus}
+                  onIphoneFrameUpdate={setIphoneMirrorFrame}
                 />
               )}
               {activePage === 'history' && (

@@ -48,6 +48,7 @@ from core.google_workspace import GoogleWorkspaceService, update_env_file
 from core.instant_dataset import InstantDatasetEngine
 from core.logger import get_audit_logger, setup_logging
 from core.network_nodes import RemoteNode
+from core.remote_desktop import RemoteDesktopEngine
 from core.rnd_engine import calculate_circuit, calculate_mechanics, run_simulation, search_arxiv
 from core.security import ActionRequest, SecurityGate
 from core.system_intel import get_system_snapshot
@@ -379,6 +380,45 @@ class VoicemailNoteRequest(BaseModel):
     source: str = "iphone_voicemail"
 
 
+class RemoteDeskSessionRequest(BaseModel):
+    pc_stream_active: bool | None = None
+    allow_pc_control: bool | None = None
+    iphone_mirror_active: bool | None = None
+    target_fps: int | None = None
+    emergency_stop: bool = False
+
+
+class RemotePcInputRequest(BaseModel):
+    action: str
+    x: float | None = None
+    y: float | None = None
+    x1: float | None = None
+    y1: float | None = None
+    x2: float | None = None
+    y2: float | None = None
+    button: str = "left"
+    clicks: int = 1
+    dy: float = 0.0
+    text: str = ""
+    press_enter: bool = False
+    key: str = ""
+    presses: int = 1
+    combo: str = ""
+
+
+class IphoneFrameUploadRequest(BaseModel):
+    image_b64: str
+    width: int = 0
+    height: int = 0
+    source: str = "iphone_15"
+
+
+class IphoneRemoteActionRequest(BaseModel):
+    action: str
+    target: str = ""
+    text: str = ""
+
+
 def _default_agents() -> list[dict[str, Any]]:
     return [
         {
@@ -520,6 +560,7 @@ class UltronService:
             on_protocol_activated=lambda p: self.broadcast({"type": "protocol_update", "protocol": p}),
             allow_os_clipboard=start_warmup,
         )
+        self.remote_desktop = RemoteDesktopEngine()
         self.autonomous_manager = AutonomousManager(
             store_path=tasks_path,
             on_notify=self._handle_autonomous_notification,
@@ -1858,6 +1899,38 @@ class UltronService:
             }
             self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg, "clipboard": latest_clip}
+
+        if norm_cmd in {
+            "open remote desktop",
+            "open anydesk",
+            "remote desktop",
+            "mirror iphone",
+            "control laptop",
+            "screen mirror",
+        }:
+            self.broadcast({"type": "navigate", "page": "remotedesk"})
+            self.emit_neural_pulse("ultron_core", "os_control", "AnyDesk Remote Desktop opened", "execution", 1.2)
+            reply_text = (
+                "Opened **AnyDesk Remote Desktop**, Shannu. "
+                "You can view and control this Windows PC from your iPhone, or mirror your iPhone screen here."
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "ANYDESK · REMOTE",
+                "provider": "remote_desktop",
+                "model": "ultron-anydesk",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {
+                "ok": True,
+                "user": user_msg,
+                "assistant": assistant_msg,
+                "remote_desktop": self.remote_desktop.get_status(),
+            }
 
         if norm_cmd in {"run tutor audit", "tutor audit", "grade ultron", "check ultron mastery"}:
             audit = self.tutor_engine.run_mastery_audit(self)
@@ -3763,6 +3836,128 @@ def create_app(
         svc.broadcast({"type": "comms_update", "activity": res["activity"]})
         return res
 
+    @app.get("/api/remotedesk/status")
+    async def api_remotedesk_status() -> dict[str, Any]:
+        return svc.remote_desktop.get_status()
+
+    @app.post("/api/remotedesk/session")
+    async def api_remotedesk_session(req: RemoteDeskSessionRequest) -> dict[str, Any]:
+        status = await asyncio.to_thread(
+            svc.remote_desktop.configure_session,
+            pc_stream_active=req.pc_stream_active,
+            allow_pc_control=req.allow_pc_control,
+            iphone_mirror_active=req.iphone_mirror_active,
+            target_fps=req.target_fps,
+            emergency_stop=req.emergency_stop,
+        )
+        svc.broadcast({"type": "remotedesk_status", "status": status})
+        svc.push_to_direct_clients({"type": "remotedesk_status", "status": status})
+        if req.emergency_stop:
+            svc.record_activity("Remote Desktop EMERGENCY STOP activated", "security")
+        return {"ok": True, "status": status}
+
+    @app.get("/api/remotedesk/pc-frame")
+    async def api_remotedesk_pc_frame(
+        max_width: int = 1080,
+        quality: int = 58,
+        format: str = "jpeg",
+    ):
+        res = await asyncio.to_thread(svc.remote_desktop.capture_pc_frame, max_width, quality)
+        if not res.get("ok"):
+            return JSONResponse(status_code=503, content={"ok": False, "error": res.get("error", "Capture failed")})
+        if (format or "").strip().lower() == "json":
+            return {
+                "ok": True,
+                "image_b64": res["image_b64"],
+                "width": res["width"],
+                "height": res["height"],
+                "screen_width": res["screen_width"],
+                "screen_height": res["screen_height"],
+                "timestamp": res["timestamp"],
+                "frame_count": res["frame_count"],
+            }
+        return Response(
+            content=res["jpeg_bytes"],
+            media_type="image/jpeg",
+            headers={
+                "X-Screen-Width": str(res["screen_width"]),
+                "X-Screen-Height": str(res["screen_height"]),
+                "X-Frame-Count": str(res["frame_count"]),
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.post("/api/remotedesk/pc-input")
+    async def api_remotedesk_pc_input(req: RemotePcInputRequest) -> dict[str, Any]:
+        payload = req.model_dump()
+        res = await asyncio.to_thread(svc.remote_desktop.dispatch_pc_input, payload, svc.controller)
+        if res.get("ok"):
+            svc.broadcast({"type": "remotedesk_status", "status": svc.remote_desktop.get_status()})
+        return res
+
+    @app.post("/api/remotedesk/iphone-frame")
+    async def api_remotedesk_upload_iphone_frame(req: IphoneFrameUploadRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(
+            svc.remote_desktop.update_iphone_frame,
+            image_b64=req.image_b64,
+            width=req.width,
+            height=req.height,
+            source=req.source,
+        )
+        if res.get("ok"):
+            svc.broadcast(
+                {
+                    "type": "remotedesk_iphone_frame",
+                    "image_b64": req.image_b64,
+                    "width": res["width"],
+                    "height": res["height"],
+                    "timestamp": res["timestamp"],
+                    "frame_count": res["frame_count"],
+                    "status": svc.remote_desktop.get_status(),
+                }
+            )
+        return res
+
+    @app.get("/api/remotedesk/iphone-frame")
+    async def api_remotedesk_get_iphone_frame(format: str = "json"):
+        res = await asyncio.to_thread(svc.remote_desktop.get_iphone_frame)
+        if (format or "").strip().lower() == "jpeg":
+            raw = res.get("jpeg_bytes")
+            if not raw:
+                return JSONResponse(status_code=404, content={"ok": False, "error": "No iPhone mirror frame yet."})
+            return Response(content=raw, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        return {
+            "ok": bool(res.get("ok")),
+            "has_frame": bool(res.get("has_frame")),
+            "image_b64": res.get("image_b64", ""),
+            "width": res.get("width", 0),
+            "height": res.get("height", 0),
+            "timestamp": res.get("timestamp", 0.0),
+            "frame_count": res.get("frame_count", 0),
+        }
+
+    @app.post("/api/remotedesk/iphone-action")
+    async def api_remotedesk_iphone_action(req: IphoneRemoteActionRequest) -> dict[str, Any]:
+        action = (req.action or "").strip()
+        if not action:
+            return {"ok": False, "error": "Missing action."}
+        payload = {
+            "type": "iphone_remote_action",
+            "action": action,
+            "target": req.target,
+            "text": req.text,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        svc.push_to_direct_clients(payload)
+        svc.record_activity(f"Sent remote iPhone action: {action}", "system")
+        return {
+            "ok": True,
+            "action": action,
+            "target": req.target,
+            "direct_clients": len(svc._direct_clients),
+            "queued_to_direct": len(svc._direct_clients) > 0,
+        }
+
     @app.post("/api/comms/read")
     async def api_comms_mark_read(req: CommsReadRequest) -> dict[str, Any]:
         activity = await asyncio.to_thread(svc.comms_hub.mark_read, req.kind)
@@ -4052,6 +4247,50 @@ def create_app(
                     if text_val:
                         chat_res = await asyncio.to_thread(svc.process_command, text_val, None, None, None, "iphone")
                         await websocket.send_json({"type": "chat_reply", "assistant": chat_res.get("assistant")})
+                elif mtype == "pc_frame_request":
+                    max_w = int(msg.get("max_width") or 960)
+                    qual = int(msg.get("quality") or 55)
+                    frame_res = await asyncio.to_thread(svc.remote_desktop.capture_pc_frame, max_w, qual)
+                    if frame_res.get("ok"):
+                        await websocket.send_json(
+                            {
+                                "type": "pc_frame",
+                                "ok": True,
+                                "image_b64": frame_res["image_b64"],
+                                "width": frame_res["width"],
+                                "height": frame_res["height"],
+                                "screen_width": frame_res["screen_width"],
+                                "screen_height": frame_res["screen_height"],
+                                "timestamp": frame_res["timestamp"],
+                                "frame_count": frame_res["frame_count"],
+                            }
+                        )
+                    else:
+                        await websocket.send_json({"type": "pc_frame", "ok": False, "error": frame_res.get("error", "")})
+                elif mtype == "pc_input":
+                    input_res = await asyncio.to_thread(svc.remote_desktop.dispatch_pc_input, msg, svc.controller)
+                    await websocket.send_json({"type": "pc_input_ack", **input_res})
+                elif mtype == "iphone_frame":
+                    up_res = await asyncio.to_thread(
+                        svc.remote_desktop.update_iphone_frame,
+                        image_b64=str(msg.get("image_b64") or ""),
+                        width=int(msg.get("width") or 0),
+                        height=int(msg.get("height") or 0),
+                        source=str(msg.get("source") or "iphone_15"),
+                    )
+                    if up_res.get("ok"):
+                        svc.broadcast(
+                            {
+                                "type": "remotedesk_iphone_frame",
+                                "image_b64": str(msg.get("image_b64") or ""),
+                                "width": up_res["width"],
+                                "height": up_res["height"],
+                                "timestamp": up_res["timestamp"],
+                                "frame_count": up_res["frame_count"],
+                                "status": svc.remote_desktop.get_status(),
+                            }
+                        )
+                    await websocket.send_json({"type": "iphone_frame_ack", **up_res})
         except WebSocketDisconnect:
             pass
         finally:

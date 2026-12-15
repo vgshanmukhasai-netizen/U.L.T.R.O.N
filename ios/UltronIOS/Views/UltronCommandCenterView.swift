@@ -80,6 +80,8 @@ struct UltronCommandCenterView: View {
                             ContinuityMissionsParityPanel()
                         case .desk:
                             DeskConsoleView()
+                        case .remoteDesk:
+                            RemoteDesktopView()
                         case .tracker, .comms:
                             launcherModule
                         }

@@ -1284,4 +1284,78 @@ final class UltronClient {
         )
         return res != nil
     }
+
+    func fetchPcRemoteFrame(
+        settings: UltronSettingsStore,
+        maxWidth: Int = 960,
+        quality: Int = 55
+    ) async -> (data: Data, screenWidth: Int, screenHeight: Int)? {
+        guard let (data, http) = await sendPcRequest(
+            path: "/api/remotedesk/pc-frame?max_width=\(maxWidth)&quality=\(quality)",
+            method: "GET",
+            settings: settings
+        ), !data.isEmpty else {
+            return nil
+        }
+        let sw = Int(http.value(forHTTPHeaderField: "X-Screen-Width") ?? "") ?? 1920
+        let sh = Int(http.value(forHTTPHeaderField: "X-Screen-Height") ?? "") ?? 1080
+        return (data, sw, sh)
+    }
+
+    func sendPcRemoteInput(
+        settings: UltronSettingsStore,
+        payload: [String: Any]
+    ) async -> [String: Any]? {
+        guard let (data, _) = await sendPcRequest(
+            path: "/api/remotedesk/pc-input",
+            method: "POST",
+            settings: settings,
+            body: payload
+        ),
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return json
+    }
+
+    func pushIphoneMirrorFrame(
+        settings: UltronSettingsStore,
+        base64: String,
+        width: Int,
+        height: Int
+    ) async -> Bool {
+        let res = await sendPcRequest(
+            path: "/api/remotedesk/iphone-frame",
+            method: "POST",
+            settings: settings,
+            body: [
+                "image_b64": base64,
+                "width": width,
+                "height": height,
+                "source": "iphone_15",
+            ]
+        )
+        return res != nil
+    }
+
+    func setRemoteDeskSession(
+        settings: UltronSettingsStore,
+        pcStreamActive: Bool? = nil,
+        allowPcControl: Bool? = nil,
+        iphoneMirrorActive: Bool? = nil,
+        targetFps: Int? = nil
+    ) async -> Bool {
+        var body: [String: Any] = [:]
+        if let pcStreamActive { body["pc_stream_active"] = pcStreamActive }
+        if let allowPcControl { body["allow_pc_control"] = allowPcControl }
+        if let iphoneMirrorActive { body["iphone_mirror_active"] = iphoneMirrorActive }
+        if let targetFps { body["target_fps"] = targetFps }
+        let res = await sendPcRequest(
+            path: "/api/remotedesk/session",
+            method: "POST",
+            settings: settings,
+            body: body
+        )
+        return res != nil
+    }
 }

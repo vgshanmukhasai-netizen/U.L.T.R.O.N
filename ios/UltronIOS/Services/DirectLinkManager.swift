@@ -12,6 +12,8 @@ final class DirectLinkManager: NSObject, ObservableObject {
     var onRemoteCommand: ((String, String, String) -> Void)?
     var onVoicemailSaved: ((String) -> Void)?
     var onChatReply: ((UltronMessage) -> Void)?
+    var onPcFrame: ((Data, Int, Int, Int) -> Void)?
+    var onIphoneRemoteAction: ((String, String, String) -> Void)?
 
     private var wsTask: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
@@ -209,6 +211,22 @@ final class DirectLinkManager: NSObject, ObservableObject {
                 let badge = (assistant["badge"] as? String) ?? "PC DIRECT"
                 onChatReply?(UltronMessage(role: .assistant, content: content, badge: badge))
             }
+        case "pc_frame":
+            if let ok = json["ok"] as? Bool, ok,
+               let b64 = json["image_b64"] as? String,
+               let raw = Data(base64Encoded: b64) {
+                let sw = (json["screen_width"] as? Int) ?? 1920
+                let sh = (json["screen_height"] as? Int) ?? 1080
+                let fc = (json["frame_count"] as? Int) ?? 0
+                onPcFrame?(raw, sw, sh, fc)
+            }
+        case "iphone_remote_action":
+            let act = (json["action"] as? String) ?? ""
+            let target = (json["target"] as? String) ?? ""
+            let text = (json["text"] as? String) ?? ""
+            if !act.isEmpty {
+                onIphoneRemoteAction?(act, target, text)
+            }
         default:
             break
         }
@@ -272,6 +290,30 @@ final class DirectLinkManager: NSObject, ObservableObject {
         await sendJson([
             "type": "chat",
             "text": text,
+        ])
+    }
+
+    func requestPcFrame(maxWidth: Int = 960, quality: Int = 55) async {
+        await sendJson([
+            "type": "pc_frame_request",
+            "max_width": maxWidth,
+            "quality": quality,
+        ])
+    }
+
+    func sendPcInput(_ payload: [String: Any]) async {
+        var msg = payload
+        msg["type"] = "pc_input"
+        await sendJson(msg)
+    }
+
+    func sendIphoneFrame(base64: String, width: Int, height: Int) async {
+        await sendJson([
+            "type": "iphone_frame",
+            "image_b64": base64,
+            "width": width,
+            "height": height,
+            "source": "iphone_15",
         ])
     }
 }
