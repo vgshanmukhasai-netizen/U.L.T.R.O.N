@@ -31,9 +31,24 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          set -e
+          rm -rf /tmp/xcodegen-dist /tmp/xcodegen.zip
+          if curl -fsSL --retry 3 "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o /tmp/xcodegen.zip; then
+            unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+            XCODEGEN_BIN="$(find /tmp/xcodegen-dist -type f -name xcodegen | head -n 1)"
+            if [ -n "$XCODEGEN_BIN" ]; then
+              chmod +x "$XCODEGEN_BIN"
+              XCODEGEN_DIR="$(dirname "$XCODEGEN_BIN")"
+              echo "$XCODEGEN_DIR" >> "$GITHUB_PATH"
+              "$XCODEGEN_BIN" --version
+              exit 0
+            fi
+          fi
+          echo "Prebuilt XcodeGen download failed; falling back to Homebrew"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
 
-      - name: Generate full Xcode project (App + WidgetKit)
+      - name: Generate full Xcode project (App + WidgetKit + ReplayKit Broadcast)
         working-directory: ios
         run: xcodegen generate
 
