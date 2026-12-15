@@ -468,7 +468,7 @@ export default function RemoteDesktopPage({
               lineHeight: 1.45,
             }}
           >
-            In-app ULTRON screens mirror directly over Wi-Fi Direct/HTTP. Because iOS sandboxes Home Screen pixels for unsigned IPAs, pair AirPlay on Windows if you also want system-wide Home Screen mirroring alongside ULTRON.
+            In-app ULTRON screens mirror directly over Wi-Fi Direct/HTTP. For full Home Screen + all-app mirroring over Wi-Fi or 5G Tailscale, open AnyDesk on your iPhone 15 → Mirror iPhone → tap the Whole iPhone Broadcast icon (iOS displays a visible red broadcast indicator in the Dynamic Island). AirPlay on Windows also remains available for local 60 FPS mirroring.
           </div>
         </div>
 

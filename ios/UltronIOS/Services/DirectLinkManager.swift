@@ -84,13 +84,55 @@ final class DirectLinkManager: NSObject, ObservableObject {
         return found
     }
 
-    private func buildWsUrl(from rawBase: String) -> URL? {
+    private func normalizeHttpBase(_ rawBase: String) -> String {
         let trimmed = rawBase.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty else { return "" }
         var normalized = trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") ? trimmed : "http://\(trimmed)"
         if normalized.hasSuffix("/") {
             normalized.removeLast()
         }
+        return normalized
+    }
+
+    private func isPrivateLan(_ rawBase: String) -> Bool {
+        let lower = normalizeHttpBase(rawBase).lowercased()
+        guard let host = URL(string: lower)?.host else { return false }
+        return host.hasPrefix("192.168.")
+            || host.hasPrefix("10.")
+            || host.hasPrefix("172.16.")
+            || host.hasPrefix("172.17.")
+            || host.hasPrefix("172.18.")
+            || host.hasPrefix("172.19.")
+            || host.hasPrefix("172.2")
+            || host.hasPrefix("172.30.")
+            || host.hasPrefix("172.31.")
+            || host == "127.0.0.1"
+            || host == "localhost"
+    }
+
+    private func probeReachable(base: String, token: String) async -> Bool {
+        let norm = normalizeHttpBase(base)
+        guard !norm.isEmpty, let url = URL(string: "\(norm)/api/status") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = isPrivateLan(norm) ? 1.5 : 3.5
+        if !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-ULTRON-Token")
+        }
+        do {
+            let (_, resp) = try await session.data(for: req)
+            if let http = resp as? HTTPURLResponse {
+                return (200...499).contains(http.statusCode)
+            }
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    private func buildWsUrl(from rawBase: String) -> URL? {
+        var normalized = normalizeHttpBase(rawBase)
+        guard !normalized.isEmpty else { return nil }
         if normalized.hasPrefix("https://") {
             normalized = "wss://" + normalized.dropFirst("https://".count)
         } else if normalized.hasPrefix("http://") {
@@ -107,8 +149,37 @@ final class DirectLinkManager: NSObject, ObservableObject {
                 base = found
             }
         }
-        let targetBase = !base.isEmpty ? base : settings.pcRemoteUrl
-        guard let wsUrl = buildWsUrl(from: targetBase) else {
+
+        UltronBroadcastConfig.save(
+            pcBaseUrl: base,
+            pcRemoteUrl: settings.pcRemoteUrl,
+            pcToken: settings.pcToken
+        )
+
+        var candidates: [String] = []
+        for raw in [base, settings.pcRemoteUrl] {
+            let norm = normalizeHttpBase(raw)
+            if !norm.isEmpty && !candidates.contains(norm) {
+                candidates.append(norm)
+            }
+        }
+
+        var chosenBase = ""
+        if candidates.count > 1 {
+            for candidate in candidates {
+                if await probeReachable(base: candidate, token: settings.pcToken) {
+                    chosenBase = candidate
+                    break
+                }
+            }
+            if chosenBase.isEmpty {
+                chosenBase = candidates.first ?? ""
+            }
+        } else {
+            chosenBase = candidates.first ?? ""
+        }
+
+        guard !chosenBase.isEmpty, let wsUrl = buildWsUrl(from: chosenBase) else {
             directStatusLabel = "NO PC LINK"
             isDirectConnected = false
             return
@@ -126,7 +197,8 @@ final class DirectLinkManager: NSObject, ObservableObject {
         self.wsTask = task
         task.resume()
         isDirectConnected = true
-        directStatusLabel = "DIRECT LIVE"
+        let usingRemote = !isPrivateLan(chosenBase)
+        directStatusLabel = usingRemote ? "5G TUNNEL LIVE" : "DIRECT LIVE"
 
         startReceiveLoop(task)
         startPingLoop()

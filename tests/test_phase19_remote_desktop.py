@@ -355,16 +355,43 @@ def test_phase19_react_and_ios_integrity():
 
     assert "UIGraphicsImageRenderer" in stream_mgr
     assert "SpatialTapGesture" in remote_view
+    assert "RPSystemBroadcastPickerView" in remote_view
     assert "playHaptic(.tap)" not in remote_view
     assert "@ObservedObject var mirror: ScreenStreamManager" in remote_view
     assert "case remoteDesk = \"AnyDesk\"" in models
     assert "pc_frame_request" in direct_mgr
     assert "iphone_remote_action" in direct_mgr
+    assert "probeReachable" in direct_mgr
+    assert "5G TUNNEL LIVE" in direct_mgr
     assert "fetchPcRemoteFrame" in client_swift
     assert "case .remoteDesk:" in cmd_center
     assert "screenMirror = ScreenStreamManager()" in app_swift
+    assert "syncBroadcastExtensionConfig" in app_swift
     assert "ScreenStreamManager.swift" in pbxproj
     assert "RemoteDesktopView.swift" in pbxproj
+    assert "UltronBroadcastConfig.swift" in pbxproj
+
+    # ReplayKit Whole-iPhone Broadcast Extension & Shared App Group
+    shared_cfg = (root / "ios" / "Shared" / "UltronBroadcastConfig.swift").read_text(encoding="utf-8")
+    sample_handler = (root / "ios" / "UltronBroadcast" / "SampleHandler.swift").read_text(encoding="utf-8")
+    project_yml = (root / "ios" / "project.yml").read_text(encoding="utf-8")
+    main_entitlements = ET.parse(ios_root / "UltronIOS.entitlements").getroot()
+    ext_entitlements = ET.parse(root / "ios" / "UltronBroadcast" / "UltronBroadcast.entitlements").getroot()
+    ext_plist = ET.parse(root / "ios" / "UltronBroadcast" / "Info.plist").getroot()
+
+    for src in (shared_cfg, sample_handler):
+        assert src.count("{") == src.count("}")
+        assert "Timer.publish" not in src
+
+    assert "group.com.shannu.ultron" in shared_cfg
+    assert "RPBroadcastSampleHandler" in sample_handler
+    assert "/api/remotedesk/iphone-frame" in sample_handler
+    assert "UltronBroadcastExtension" in project_yml
+    assert "group.com.shannu.ultron" in ET.tostring(main_entitlements, encoding="unicode")
+    assert "group.com.shannu.ultron" in ET.tostring(ext_entitlements, encoding="unicode")
+    ext_keys = [el.text for el in ext_plist.findall("./dict/key")]
+    assert "NSExtension" in ext_keys
+    assert "NSCameraUsageDescription" not in ext_keys
 
     # Preserve Privacy guard: Info.plist still has NO NSCameraUsageDescription
     plist_root = ET.parse(ios_root / "Info.plist").getroot()

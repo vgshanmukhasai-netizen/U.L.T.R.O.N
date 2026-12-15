@@ -32,6 +32,7 @@
 		AA0000000000000000000117 /* HardwareButtonTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000218 /* HardwareButtonTrigger.swift */; };
 		AA0000000000000000000118 /* ScreenStreamManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000219 /* ScreenStreamManager.swift */; };
 		AA0000000000000000000119 /* RemoteDesktopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000021A /* RemoteDesktopView.swift */; };
+		AA000000000000000000011A /* UltronBroadcastConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000021B /* UltronBroadcastConfig.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -62,6 +63,7 @@
 		AA0000000000000000000218 /* HardwareButtonTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardwareButtonTrigger.swift; sourceTree = "<group>"; };
 		AA0000000000000000000219 /* ScreenStreamManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenStreamManager.swift; sourceTree = "<group>"; };
 		AA000000000000000000021A /* RemoteDesktopView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteDesktopView.swift; sourceTree = "<group>"; };
+		AA000000000000000000021B /* UltronBroadcastConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UltronBroadcastConfig.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -160,6 +162,7 @@
 			isa = PBXGroup;
 			children = (
 				AA000000000000000000020D /* UltronLiveActivityAttributes.swift */,
+				AA000000000000000000021B /* UltronBroadcastConfig.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -265,6 +268,7 @@
 				AA0000000000000000000117 /* HardwareButtonTrigger.swift in Sources */,
 				AA0000000000000000000118 /* ScreenStreamManager.swift in Sources */,
 				AA0000000000000000000119 /* RemoteDesktopView.swift in Sources */,
+				AA000000000000000000011A /* UltronBroadcastConfig.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

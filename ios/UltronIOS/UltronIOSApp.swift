@@ -70,6 +70,15 @@ final class AppState: ObservableObject {
         }
         applyIdleTimerPolicy()
         configureHardwareAndDirectCallbacks()
+        syncBroadcastExtensionConfig()
+    }
+
+    func syncBroadcastExtensionConfig() {
+        UltronBroadcastConfig.save(
+            pcBaseUrl: settings.pcBaseUrl,
+            pcRemoteUrl: settings.pcRemoteUrl,
+            pcToken: settings.pcToken
+        )
     }
 
     func configureHardwareAndDirectCallbacks() {
@@ -182,6 +191,7 @@ final class AppState: ObservableObject {
     }
 
     func connectDirectLinkAndLiveLocation() async {
+        syncBroadcastExtensionConfig()
         await directLink.connect(settings: settings)
         if directLink.isDirectConnected {
             pcOnline = true
@@ -207,10 +217,12 @@ final class AppState: ObservableObject {
     func autoDiscoverAndConnectDirect() async -> String {
         if let found = await directLink.discoverPcOnLan() {
             settings.pcBaseUrl = found
+            syncBroadcastExtensionConfig()
             await connectDirectLinkAndLiveLocation()
             await refreshStatus(force: true)
             return "Direct P2P linked to \(found) (\(directLink.latencyMs)ms)"
         }
+        syncBroadcastExtensionConfig()
         await connectDirectLinkAndLiveLocation()
         return directLink.isDirectConnected ? "Connected directly to PC!" : "No PC beacon found on this Wi-Fi — ensure ULTRON is running on PC."
     }

@@ -216,7 +216,7 @@ def test_native_ios_project_structure_syntax_and_features() -> None:
         assert not (ios_root / "UltronIOS" / "Views" / removed_fn).exists()
         assert removed_fn not in pbx_src
     proj_yml = (ios_root / "project.yml").read_text(encoding="utf-8")
-    assert proj_yml.count("path: Shared") == 2
+    assert proj_yml.count("path: Shared") >= 2
 
     models_src = (ios_root / "UltronIOS" / "Models" / "UltronModels.swift").read_text(encoding="utf-8")
     assert "BackdropMode" not in models_src

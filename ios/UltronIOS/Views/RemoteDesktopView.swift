@@ -1,3 +1,4 @@
+import ReplayKit
 import SwiftUI
 import UIKit
 
@@ -59,6 +60,7 @@ struct RemoteDesktopView: View {
             }
         }
         .onAppear {
+            appState.syncBroadcastExtensionConfig()
             if selectedTab == .controlPc && streamActive {
                 startPcStreamLoop()
             }
@@ -411,6 +413,24 @@ struct RemoteDesktopView: View {
     }
 }
 
+private struct SystemBroadcastPickerRepresentable: UIViewRepresentable {
+    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 52, height: 52))
+        picker.preferredExtension = UltronBroadcastConfig.broadcastBundleId
+        picker.showsMicrophoneButton = false
+        for subview in picker.subviews {
+            if let btn = subview as? UIButton {
+                btn.imageView?.tintColor = UIColor(red: 1.0, green: 202.0 / 255.0, blue: 100.0 / 255.0, alpha: 1.0)
+            }
+        }
+        return picker
+    }
+
+    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {
+        uiView.preferredExtension = UltronBroadcastConfig.broadcastBundleId
+    }
+}
+
 private struct IphoneMirrorPaneView: View {
     @ObservedObject var mirror: ScreenStreamManager
     let onStart: () -> Void
@@ -418,12 +438,61 @@ private struct IphoneMirrorPaneView: View {
 
     var body: some View {
         VStack(spacing: 14) {
+            VStack(spacing: 10) {
+                HStack {
+                    Image(systemName: "record.circle")
+                        .foregroundColor(UltronTheme.crimsonBright)
+                    Text("Whole iPhone Broadcast (All Apps)")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Text("REPLAYKIT")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(UltronTheme.goldBright.opacity(0.2)))
+                        .foregroundColor(UltronTheme.goldBright)
+                }
+
+                Text("Streams your entire iPhone 15 screen — Home Screen, WhatsApp, Safari, and every app — live to your Windows laptop over Wi-Fi or 5G Tailscale. Apple displays a visible red broadcast indicator in the Dynamic Island while active.")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.white.opacity(0.75))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(UltronTheme.goldBright.opacity(0.16))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(UltronTheme.goldBright.opacity(0.7), lineWidth: 1)
+                            )
+                        SystemBroadcastPickerRepresentable()
+                            .frame(width: 48, height: 48)
+                    }
+                    .frame(width: 54, height: 54)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Tap Icon to Start / Stop System Broadcast")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(UltronTheme.goldBright)
+                        Text("Pick \"U.L.T.R.O.N Screen\" in the iOS sheet, then tap Start Broadcast.")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.7))
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(UltronTheme.goldBright.opacity(0.45), lineWidth: 1))
+
             VStack(spacing: 8) {
                 HStack {
                     Image(systemName: "iphone.radiowaves.left.and.right")
                         .foregroundColor(UltronTheme.goldBright)
-                    Text("iPhone 15 -> Windows PC Mirror")
-                        .font(.system(size: 14, weight: .bold))
+                    Text("ULTRON HUD Only (Lightweight)")
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundColor(.white)
                     Spacer()
                     Text(mirror.isMirroring ? "LIVE" : "STANDBY")
@@ -436,18 +505,18 @@ private struct IphoneMirrorPaneView: View {
                         .foregroundColor(mirror.isMirroring ? .green : .white.opacity(0.7))
                 }
 
-                Text("Streams your live iPhone ULTRON HUD screen to the AnyDesk tab on your laptop so you can watch and trigger iPhone actions directly from PC.")
-                    .font(.system(size: 12))
-                    .foregroundColor(.white.opacity(0.72))
+                Text("Quickly mirrors ULTRON app screens directly without opening the iOS ReplayKit system prompt.")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.white.opacity(0.7))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(UltronTheme.gold.opacity(0.35), lineWidth: 1))
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.04)))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(UltronTheme.gold.opacity(0.25), lineWidth: 1))
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("FRAMES STREAMED")
+                    Text("HUD FRAMES SENT")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundColor(.white.opacity(0.55))
                     Text("\(mirror.framesSent)")
@@ -459,7 +528,7 @@ private struct IphoneMirrorPaneView: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.04)))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("MIRROR RATE")
+                    Text("HUD RATE")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundColor(.white.opacity(0.55))
                     Text("\(Int(mirror.mirrorFps)) FPS")
@@ -479,29 +548,18 @@ private struct IphoneMirrorPaneView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: mirror.isMirroring ? "stop.circle.fill" : "record.circle.fill")
-                    Text(mirror.isMirroring ? "Stop Mirroring iPhone to PC" : "Mirror iPhone Screen to PC")
+                    Image(systemName: mirror.isMirroring ? "stop.circle.fill" : "iphone.and.arrow.forward")
+                    Text(mirror.isMirroring ? "Stop HUD Mirror" : "Mirror ULTRON HUD Only")
                         .font(.system(size: 13, weight: .bold))
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
+                .padding(.vertical, 12)
                 .background(
                     RoundedRectangle(cornerRadius: 12)
-                        .fill(mirror.isMirroring ? UltronTheme.crimsonBright : UltronTheme.goldBright)
+                        .fill(mirror.isMirroring ? UltronTheme.crimsonBright : UltronTheme.gold.opacity(0.85))
                 )
                 .foregroundColor(mirror.isMirroring ? .white : .black)
             }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("iOS Sandbox Note (Home Screen Mirroring)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(UltronTheme.goldBright)
-                Text("All ULTRON views mirror cleanly over Direct Wi-Fi/HTTP. Because iOS blocks unsigned apps from reading other apps' pixels outside ULTRON, use iOS Control Center -> Screen Mirroring (AirPlay) to an AirPlay receiver on Windows if you also want the Apple Home Screen mirrored.")
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.68))
-            }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.04)))
         }
     }
 }

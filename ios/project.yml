@@ -26,8 +26,11 @@ targets:
         DISPLAY_NAME: U.L.T.R.O.N
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: UltronIOS/UltronIOS.entitlements
     dependencies:
       - target: UltronWidgetExtension
+        embed: true
+      - target: UltronBroadcastExtension
         embed: true
     scheme:
       testTargets: []
@@ -43,3 +46,17 @@ targets:
         INFOPLIST_FILE: UltronWidget/Info.plist
         PRODUCT_NAME: UltronWidgetExtension
         SKIP_INSTALL: YES
+  UltronBroadcastExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: UltronBroadcast
+      - path: Shared/UltronBroadcastConfig.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shannu.ultron.broadcast
+        INFOPLIST_FILE: UltronBroadcast/Info.plist
+        CODE_SIGN_ENTITLEMENTS: UltronBroadcast/UltronBroadcast.entitlements
+        PRODUCT_NAME: UltronBroadcastExtension
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
