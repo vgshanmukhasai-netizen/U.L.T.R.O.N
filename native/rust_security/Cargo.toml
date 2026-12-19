@@ -1,0 +1,9 @@
+[package]
+name = "ultron_security"
+version = "0.1.0"
+edition = "2021"
+description = "ULTRON memory-safe security gate, command auditor, and file integrity verifier."
+
+[[bin]]
+name = "ultron_security"
+path = "src/main.rs"

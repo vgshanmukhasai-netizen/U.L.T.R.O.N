@@ -32,11 +32,14 @@ _TTS_STRAY_TAG_RE = re.compile(r"[\[【]\s*/?\s*ULTRON_ACTION\s*[\]】]", re.IGN
 
 def clean_text_for_speech(text: str) -> str:
     """Strip internal action markup and markdown syntax so ULTRON speaks naturally."""
+    from core.humanizer import humanize_for_speech
+
     cleaned = _TTS_ACTION_TAG_RE.sub(" ", text or "")
     cleaned = _TTS_STRAY_TAG_RE.sub(" ", cleaned)
     cleaned = _CODE_BLOCK_RE.sub("Code block omitted.", cleaned)
     cleaned = _MD_LINK_RE.sub(r"\1", cleaned)
     cleaned = _INLINE_CODE_RE.sub(r"\1", cleaned)
+    cleaned = humanize_for_speech(cleaned)
     cleaned = re.sub(r"[*_~#>|]+", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned)
     return cleaned.strip()
@@ -438,3 +441,78 @@ class VoiceSynthesizer:
             on_playback_start=on_start,
             on_finish=on_finish,
         )
+
+    def speak_streaming_async(
+        self,
+        text: str,
+        on_first_sentence_start: Callable[[], None] | None = None,
+        on_finish: Callable[[], None] | None = None,
+        cache_only: bool = False,
+    ) -> None:
+        """Speak sentence-by-sentence: synthesize & play sentence 1 immediately while prefetching the rest."""
+        from concurrent.futures import ThreadPoolExecutor
+        from core.voice_pipeline import split_into_speech_chunks
+
+        cleaned = clean_text_for_speech(text)
+        chunks = split_into_speech_chunks(cleaned) if cleaned else []
+        if not self.enabled or not chunks:
+            if on_first_sentence_start is not None:
+                on_first_sentence_start()
+            if on_finish is not None:
+                on_finish()
+            return
+
+        self.stop()
+        with self._play_lock:
+            self._playback_seq += 1
+            seq = self._playback_seq
+            self._stop_event.clear()
+
+        def _stream_runner() -> None:
+            started_cb_fired = False
+            self._last_spoken_text = cleaned
+            self._last_spoken_at = time.monotonic()
+            self._is_speaking = True
+            self._emit_state("speaking")
+
+            def _notify_first() -> None:
+                nonlocal started_cb_fired
+                if not started_cb_fired:
+                    started_cb_fired = True
+                    if on_first_sentence_start is not None:
+                        try:
+                            on_first_sentence_start()
+                        except Exception:
+                            pass
+
+            try:
+                with ThreadPoolExecutor(max_workers=1) as prefetch_pool:
+                    next_future = prefetch_pool.submit(self.prepare_audio, chunks[0], cache_only)
+                    for idx in range(len(chunks)):
+                        if self._stop_event.is_set() or seq != self._playback_seq:
+                            break
+                        mp3_path, spoken_chunk = next_future.result()
+                        if idx + 1 < len(chunks) and not self._stop_event.is_set():
+                            next_future = prefetch_pool.submit(self.prepare_audio, chunks[idx + 1], cache_only)
+                        if self._stop_event.is_set() or seq != self._playback_seq:
+                            break
+                        if mp3_path is not None and mp3_path.exists():
+                            self._play_mp3_blocking(mp3_path, on_playback_start=_notify_first if idx == 0 else None)
+                        else:
+                            _notify_first()
+                            if not self._stop_event.is_set() and spoken_chunk:
+                                self._speak_sapi_fallback(spoken_chunk)
+            finally:
+                _notify_first()
+                if seq == self._playback_seq:
+                    self._is_speaking = False
+                    self._last_finished_at = time.monotonic()
+                    self._emit_state("idle")
+                    self._cleanup_old_cache()
+                if on_finish is not None:
+                    try:
+                        on_finish()
+                    except Exception:
+                        pass
+
+        threading.Thread(target=_stream_runner, daemon=True, name="ultron-tts-stream").start()

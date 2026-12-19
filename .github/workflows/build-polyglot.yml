@@ -1,0 +1,58 @@
+name: Build ULTRON Polyglot Native Services
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "native/**"
+      - ".github/workflows/build-polyglot.yml"
+
+jobs:
+  rust-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & smoke-test Rust security auditor
+        working-directory: native/rust_security
+        run: |
+          cargo build --release
+          ./target/release/ultron_security --health
+          ./target/release/ultron_security --audit "rm -rf /"
+
+  cpp-realtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & smoke-test C++17 real-time DSP & robotics
+        working-directory: native/cpp_realtime
+        run: |
+          g++ -O2 -std=c++17 src/main.cpp -o ultron_realtime
+          ./ultron_realtime --health
+          ./ultron_realtime --ik 10 10 10 10
+          ./ultron_realtime --kalman 1.0,2.5,1.8,2.0,2.1
+
+  go-device-hub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Build & smoke-test Go concurrent device hub
+        working-directory: native/go_device_hub
+        run: |
+          go build -o ultron_device_hub .
+          ./ultron_device_hub -health
+
+  csharp-wincontrol:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build & smoke-test C# Win32 desktop control
+        working-directory: native/csharp_wincontrol
+        run: |
+          dotnet build -c Release
+          dotnet run -c Release -- --health

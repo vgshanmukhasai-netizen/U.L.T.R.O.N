@@ -37,22 +37,36 @@ from config.persona import build_greeting, list_personalities, match_personality
 from config.settings import UltronSettings, get_settings
 from core.action_agent import ActionAgent, strip_action_markup
 from core.action_predictor import ActionPredictor, is_safe_for_auto_execution
+from core.audio_visualizer import AudioVisualizerEngine
 from core.autonomous_tasks import AutonomousManager
 from core.brain import ChatMessage, ProviderPreference, UltronBrain
+from core.call_guardian import CallGuardianEngine
+from core.cloud_sync import CloudCoreBridge
 from core.comms_hub import CommsHub
 from core.continuity_engine import ContinuityEngine
+from core.dev_studio import DevStudioEngine, OLLAMA_LAUNCH_TOOLS
 from core.device_tracker import DeviceTracker
 from core.direct_link import DirectDiscoveryBeacon
 from core.events import Event, EventBus, EventType
 from core.google_workspace import GoogleWorkspaceService, update_env_file
+from core.human_cognition import HumanCognitionEngine, match_operating_mode_command
+from core.humanizer import detect_mood, humanize_kb_answer, humanize_reply
 from core.instant_dataset import InstantDatasetEngine
 from core.logger import get_audit_logger, setup_logging
 from core.network_nodes import RemoteNode
+from core.personal_kb import PersonalKnowledgeBase
+from core.polyglot_mesh import PolyglotMeshEngine
+from core.portfolio_engine import PortfolioEngine
+from core.reflex_engine import ReflexEngine
 from core.remote_desktop import RemoteDesktopEngine
 from core.rnd_engine import calculate_circuit, calculate_mechanics, run_simulation, search_arxiv
+from core.screen_clipper import ScreenClipperEngine
 from core.security import ActionRequest, SecurityGate
+from core.self_heal import SelfHealEngine
 from core.system_intel import get_system_snapshot
 from core.tutor_engine import TutorEngine
+from core.ultron_shield import UltronShieldEngine
+from core.voice_pipeline import VoicePipelineManager
 from core.web_research import research_topic
 from memory.manager import MemoryManager
 from memory.mongo_store import MongoMemoryStore
@@ -419,6 +433,341 @@ class IphoneRemoteActionRequest(BaseModel):
     text: str = ""
 
 
+class DevWorkspaceCreateRequest(BaseModel):
+    name: str
+    template: str = "blank"
+    custom_path: str = ""
+
+
+class DevWorkspaceSelectRequest(BaseModel):
+    path: str
+
+
+class DevFileWriteRequest(BaseModel):
+    path: str
+    content: str = ""
+    workspace: str | None = None
+
+
+class DevTerminalRequest(BaseModel):
+    command: str
+    workspace: str | None = None
+    timeout: int = 60
+
+
+class DevOllamaLaunchRequest(BaseModel):
+    tool_id: str
+    workspace: str | None = None
+    model: str | None = None
+    config_only: bool = False
+    auto_yes: bool = False
+
+
+class DevOllamaPullRequest(BaseModel):
+    model: str
+
+
+class DevModelSelectRequest(BaseModel):
+    provider: str = "orchestrator"
+    model_id: str = "orchestrator"
+    effort: str = "high"
+
+
+class DevBuildStartRequest(BaseModel):
+    goal: str
+    workspace: str | None = None
+    effort: str = "high"
+    max_steps: int = 8
+
+
+class DevAskRequest(BaseModel):
+    question: str
+    workspace: str | None = None
+    active_file: str | None = None
+    effort: str = "high"
+
+
+class PortfolioUpdateRequest(BaseModel):
+    monogram: str | None = None
+    display_name: str | None = None
+    handle: str | None = None
+    role: str | None = None
+    tagline: str | None = None
+    availability: str | None = None
+    location: str | None = None
+    education: str | None = None
+    github_url: str | None = None
+    email: str | None = None
+    linkedin_url: str | None = None
+    about_bio: str | None = None
+    theme: str | None = None
+
+
+class PortfolioSyncRequest(BaseModel):
+    username: str | None = None
+
+
+class PortfolioDispatchRequest(BaseModel):
+    sender: str = "Visitor"
+    contact: str = ""
+    message: str
+
+
+class TutorKbAddRequest(BaseModel):
+    question: str
+    answer: str
+    category: str = "custom"
+    tags: list[str] = Field(default_factory=list)
+
+
+class TutorKbTestRequest(BaseModel):
+    question: str
+    category: str | None = None
+
+
+class VisualizerToggleRequest(BaseModel):
+    enabled: bool = True
+    source: str = "auto"
+
+
+class ScreenClipRequest(BaseModel):
+    mode: str = "auto"
+    prompt: str = ""
+    active_window: str = ""
+
+
+class TextClipRequest(BaseModel):
+    title: str = ""
+    text: str
+    category: str = "notes"
+
+
+class OperatingModeRequest(BaseModel):
+    mode: str
+
+
+class CommSettingsRequest(BaseModel):
+    quiet_mode: bool | None = None
+    speaking_speed: str | None = None
+    language: str | None = None
+    face_consent_enabled: bool | None = None
+
+
+class EpisodicMemoryRequest(BaseModel):
+    event: str
+    emotion: str = "neutral"
+    importance: float = 0.7
+    tags: list[str] = Field(default_factory=list)
+
+
+class GraphTripleRequest(BaseModel):
+    subject: str
+    relation: str
+    object: str
+    confidence: float = 0.9
+
+
+class ProceduralSkillRequest(BaseModel):
+    name: str
+    trigger: str = ""
+    steps: list[str]
+
+
+class ContactAddRequest(BaseModel):
+    name: str
+    relation: str = "friend"
+    style: str = "casual"
+    language: str = "en"
+    privacy_level: str = "close"
+    notes: str = ""
+
+
+class SpeakerSetRequest(BaseModel):
+    name: str
+
+
+class DraftMessageRequest(BaseModel):
+    recipient: str
+    intent: str
+    formality: str = "auto"
+    language: str = "en"
+
+
+class MeetingSummaryRequest(BaseModel):
+    transcript: str
+
+
+class IndependentPlanRequest(BaseModel):
+    goal: str
+    context: str = ""
+
+
+class ReflectionRequest(BaseModel):
+    title: str
+    outcome: str
+    success: bool = True
+    lesson: str = ""
+
+
+class HabitRunRequest(BaseModel):
+    slot: str = "auto"
+
+
+class CuriosityRequest(BaseModel):
+    topic: str
+    run_now: bool = True
+
+
+class SenseAnalyzeRequest(BaseModel):
+    task: str = "scene"
+
+
+class PolyglotAuditRequest(BaseModel):
+    command: str
+
+
+class PolyglotIkRequest(BaseModel):
+    x: float = 10.0
+    y: float = 10.0
+    l1: float = 10.0
+    l2: float = 10.0
+
+
+class PolyglotKalmanRequest(BaseModel):
+    readings: list[float]
+
+
+class PolyglotProbeRequest(BaseModel):
+    targets: list[str] = Field(default_factory=lambda: ["127.0.0.1:8765", "127.0.0.1:11434"])
+
+
+class PolyglotWindowsInspectRequest(BaseModel):
+    action: str = "active-window"
+
+
+class ShieldPostureRequest(BaseModel):
+    posture: str
+
+
+class ShieldPermissionRequest(BaseModel):
+    max_auto_level: int
+
+
+class ShieldAiScanRequest(BaseModel):
+    text: str
+    source: str = "chat"
+
+
+class ShieldFileScanRequest(BaseModel):
+    filename: str = "upload.txt"
+    content: str
+
+
+class ShieldEventIngestRequest(BaseModel):
+    source: str = "suricata"
+    event_type: str = "suspicious_connection"
+    device: str = "Windows Laptop"
+    severity: str = "medium"
+    details: str = ""
+    indicator: str = ""
+
+
+class ShieldProposalResolveRequest(BaseModel):
+    approved: bool
+
+
+class ShieldIntegrityRequest(BaseModel):
+    reset_baseline: bool = False
+
+
+class ShieldSelfProtectionRequest(BaseModel):
+    enabled: bool
+    reason: str = ""
+
+
+class ShieldIocRequest(BaseModel):
+    indicator: str
+    kind: str = "ip"
+    severity: str = "high"
+    source: str = "owner"
+    note: str = ""
+
+
+class CloudConfigRequest(BaseModel):
+    cloud_url: str | None = None
+    device_token: str | None = None
+    inference_backend: str | None = None
+    vllm_model: str | None = None
+
+
+class CloudHandoffRequest(BaseModel):
+    from_device: str = "windows-pc"
+    to_device: str = "iphone-15"
+    topic: str
+    summary: str = ""
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+    artifacts: list[str] = Field(default_factory=list)
+
+
+class CloudMemorySyncRequest(BaseModel):
+    content: str
+    category: str = "personal"
+    source_device: str = "windows-pc"
+
+
+class CloudNotifyMobileRequest(BaseModel):
+    title: str
+    body: str
+    priority: str = "normal"
+
+
+class CloudRoutePreviewRequest(BaseModel):
+    internet_available: bool = True
+    laptop_online: bool = True
+    task_type: str = "general"
+
+
+class CallGuardianConfigRequest(BaseModel):
+    enabled: bool | None = None
+    owner_name: str | None = None
+    forwarding_number: str | None = None
+    voice_name: str | None = None
+    tier_greetings: dict[str, str] | None = None
+
+
+class CallGuardianContactRequest(BaseModel):
+    name: str
+    phone: str = ""
+    tier: str = "vip"
+    custom_greeting: str = ""
+    notes: str = ""
+
+
+class CallGuardianSimulateRequest(BaseModel):
+    caller_name: str = "Unknown Caller"
+    phone: str = ""
+    transcript: str = ""
+    trigger: str = "volume_button_silence"
+
+
+class CallGuardianCallbackResolveRequest(BaseModel):
+    status: str = "completed"
+
+
+class ReflexTestRequest(BaseModel):
+    text: str
+
+
+class VoicePipelineConfigRequest(BaseModel):
+    mic_device_index: int | None = None
+    mic_device_name: str | None = None
+    sensitivity: float | None = None
+    frame_size: int | None = None
+    silence_timeout_ms: int | None = None
+    streaming_tts_enabled: bool | None = None
+    noise_suppression: bool | None = None
+
+
 def _default_agents() -> list[dict[str, Any]]:
     return [
         {
@@ -551,6 +900,16 @@ class UltronService:
         self.tutor_engine = TutorEngine(curriculum_path=data_root / "ultron_curriculum.json")
         if hasattr(self.brain, "set_tutor_engine"):
             self.brain.set_tutor_engine(self.tutor_engine)
+        self.personal_kb = PersonalKnowledgeBase(storage_path=data_root / "shannu_personal_kb.json")
+        if hasattr(self.brain, "set_personal_kb"):
+            self.brain.set_personal_kb(self.personal_kb)
+        if seed_admin:
+            for core_fact in (
+                "Shannu (Shanmukh Varanasi) studies B.Tech Computer Science & Engineering at KL University Hyderabad (KLH, ID 2520030341).",
+                "GitHub profile is https://github.com/vgshanmukhasai-netizen with 33 repos including U.L.T.R.O.N, AWS Cold-Chain Monitor, ESD-IOT, and DBMS Hackathon.",
+                "Completed a 4-task CyberSecurity Internship and builds full-stack AI, Cloud IoT, C Systems, and Java AOOP/DSA projects.",
+            ):
+                self.memory_store.add_fact(core_fact)
         self.continuity = ContinuityEngine(
             storage_path=data_root / "continuity_state.json",
             on_lock_pc=self.controller.lock_screen,
@@ -561,6 +920,31 @@ class UltronService:
             allow_os_clipboard=start_warmup,
         )
         self.remote_desktop = RemoteDesktopEngine()
+        self.dev_studio = DevStudioEngine(
+            storage_path=data_root / "dev_studio.json",
+            workspaces_root=data_root.parent / "projects",
+            on_event=self.broadcast,
+            ollama_base_url=self.settings.ollama_base_url,
+        )
+        self.portfolio = PortfolioEngine(storage_path=data_root / "portfolio.json")
+        self.audio_visualizer = AudioVisualizerEngine(on_spectrum=self.broadcast)
+        self.screen_clipper = ScreenClipperEngine(
+            storage_path=data_root / "screen_notes_vault.json",
+            clips_dir=data_root / "clips",
+        )
+        self.cognition = HumanCognitionEngine(storage_path=data_root / "human_cognition.json")
+        if hasattr(self.brain, "set_cognition_engine"):
+            self.brain.set_cognition_engine(self.cognition)
+        self.polyglot_mesh = PolyglotMeshEngine(project_root=Path(__file__).resolve().parent.parent)
+        self.shield = UltronShieldEngine(
+            storage_path=data_root / "ultron_shield.json",
+            project_root=Path(__file__).resolve().parent.parent,
+        )
+        self.cloud_bridge = CloudCoreBridge(storage_path=data_root / "cloud_core_state.json")
+        self.call_guardian = CallGuardianEngine(storage_path=data_root / "call_guardian.json")
+        self.reflex_engine = ReflexEngine()
+        self.voice_pipeline = VoicePipelineManager(storage_path=data_root / "voice_pipeline.json")
+        self.self_heal = SelfHealEngine(storage_path=data_root / "self_heal.json")
         self.autonomous_manager = AutonomousManager(
             store_path=tasks_path,
             on_notify=self._handle_autonomous_notification,
@@ -1404,9 +1788,12 @@ class UltronService:
         if source in {"chat", "ui", "voice"}:
             self.tts.stop()
 
+        t0_cmd = time.perf_counter()
+        cmd_ok = False
+        cmd_err = ""
         try:
             with self._command_lock:
-                return self._process_command_inner(
+                res = self._process_command_inner(
                     cleaned=cleaned,
                     attachment_name=attachment_name,
                     attachment_text=attachment_text,
@@ -1414,7 +1801,19 @@ class UltronService:
                     source=source,
                     command_seq=my_seq,
                 )
+                cmd_ok = bool(res.get("ok", True))
+                if not cmd_ok:
+                    cmd_err = str(res.get("error") or ("Blocked" if res.get("blocked") else "Failed"))
+                return res
+        except Exception as exc:
+            cmd_err = str(exc)
+            raise
         finally:
+            try:
+                elapsed_ms = (time.perf_counter() - t0_cmd) * 1000.0
+                self.self_heal.record_command_metric(elapsed_ms, ok=cmd_ok, command=cleaned, error=cmd_err)
+            except Exception:
+                pass
             with self._lock:
                 self._pending_commands = max(0, self._pending_commands - 1)
                 self._is_processing = self._pending_commands > 0
@@ -1539,7 +1938,7 @@ class UltronService:
                 self.enter_sleep_mode(reason=source, speak=False)
             return {"ok": True, "user": user_msg, "assistant": assistant_msg}
 
-        if lower_clean in {"stop talking", "be quiet", "silence", "pause speaking", "wait a second"}:
+        if lower_clean in {"stop talking", "silence", "pause speaking", "wait a second"}:
             self.tts.stop()
             reply_text = "Paused, Shannu. Say 'continue' whenever you want me to finish."
             assistant_msg = {
@@ -1629,6 +2028,11 @@ class UltronService:
                 return {"ok": True, "user": user_msg, "assistant": assistant_msg, **resolved}
 
         norm_cmd = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", lower_clean)).strip()
+        mood_info = detect_mood(cleaned)
+        try:
+            self.broadcast({"type": "mood_state", "mood": mood_info["mood"]})
+        except Exception:
+            pass
 
         if (
             norm_cmd
@@ -1711,6 +2115,26 @@ class UltronService:
             }
             self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
             return {"ok": True, "user": user_msg, "assistant": assistant_msg, "lesson": lesson.model_dump(mode="json")}
+
+        trained_qa = None if attachment_text else self.personal_kb.parse_train_command(cleaned)
+        if trained_qa is not None:
+            qa_q, qa_a = trained_qa
+            entry = self.personal_kb.add_entry(question=qa_q, answer=qa_a, category="custom", source="shannu")
+            self.emit_neural_pulse("ultron_core", "memory_graph", f"Trained Q&A: {qa_q[:40]}", "memory", 1.15)
+            self.record_activity(f"Personal KB trained: {qa_q[:50]}", "memory")
+            reply_text = f"Locked into your Personal Knowledge Base, Shannu!\n**Q:** {entry['question']}\n**A:** {entry['answer']}"
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "TRAINED · PERSONAL KB",
+                "provider": "personal_kb",
+                "model": entry["id"],
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "kb_entry": entry}
 
         if norm_cmd in {"open tutor", "open tutor studio", "show tutor", "tutor studio"}:
             self.broadcast({"type": "navigate", "page": "tutor"})
@@ -1931,6 +2355,750 @@ class UltronService:
                 "assistant": assistant_msg,
                 "remote_desktop": self.remote_desktop.get_status(),
             }
+
+        if norm_cmd in {"open dev studio", "open project builder", "open ollama launcher", "dev studio"}:
+            self.broadcast({"type": "navigate", "page": "coding"})
+            self.emit_neural_pulse("coding_agent", "os_control", "Dev Studio opened", "execution", 1.2)
+            reply_text = (
+                "Opened **ULTRON Dev Studio & Ollama Launcher**, Shannu. "
+                "Create a project folder, pick Gemini / Ollama models, build autonomously, or launch any Ollama coding agent."
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "DEV STUDIO · READY",
+                "provider": "dev_studio",
+                "model": "ultron-devstudio",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "devstudio": self.dev_studio.get_state(brain=self.brain)}
+
+        if norm_cmd == "ollama launch" or norm_cmd.startswith("ollama launch "):
+            tool_part = norm_cmd[len("ollama launch"):].strip().split(" ", 1)[0] if norm_cmd.startswith("ollama launch ") else "ollama"
+            known_ids = {t["id"] for t in OLLAMA_LAUNCH_TOOLS}
+            if tool_part in known_ids:
+                launch_res = self.dev_studio.launch_ollama_tool(tool_part)
+                self.broadcast({"type": "navigate", "page": "coding"})
+                reply_text = (
+                    f"Launched **{launch_res['name']}** (`{launch_res['command']}`) in `{launch_res['workspace']}`."
+                    if launch_res.get("ok")
+                    else f"Could not launch `{tool_part}`: {launch_res.get('error', 'Ollama unavailable')}"
+                )
+                assistant_msg = {
+                    "id": uuid.uuid4().hex[:8],
+                    "role": "assistant",
+                    "content": reply_text,
+                    "badge": f"OLLAMA · {tool_part.upper()}",
+                    "provider": "dev_studio",
+                    "model": tool_part,
+                    "latency_ms": 0,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+                self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+                return {"ok": bool(launch_res.get("ok")), "user": user_msg, "assistant": assistant_msg, "launch": launch_res}
+
+        if norm_cmd in {"open portfolio", "show my portfolio", "show portfolio", "my portfolio"}:
+            self.broadcast({"type": "navigate", "page": "portfolio"})
+            self.emit_neural_pulse("ultron_core", "memory", "Portfolio opened", "execution", 1.1)
+            snap = self.portfolio.get_portfolio()
+            reply_text = f"Opened **{snap['display_name']}** Architecture Portfolio (`{snap['handle']}`)."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "PORTFOLIO · SV",
+                "provider": "portfolio",
+                "model": "sv-portfolio",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "portfolio": snap}
+
+        if norm_cmd in {
+            "clip screen",
+            "capture screen note",
+            "clip this screen",
+            "save screen note",
+            "explain my screen error",
+            "clip error",
+            "clip screen error",
+            "explain screen error",
+        }:
+            is_err = "error" in norm_cmd
+            mode = "error" if is_err else "auto"
+            win_title = ""
+            try:
+                win_title = str(self.controller.get_active_window_title() or "")
+            except Exception:
+                pass
+            try:
+                note = self.screen_clipper.capture_and_clip(
+                    mode=mode,
+                    prompt=cleaned if is_err else "",
+                    brain=self.brain,
+                    active_window=win_title,
+                )
+                self.broadcast({"type": "navigate", "page": "notes"})
+                self.broadcast({"type": "note_clipped", "note": note})
+                self.emit_neural_pulse("vision_watcher", "memory_graph", f"Clipped: {note['title'][:36]}", "memory", 1.15)
+                reply_text = (
+                    f"Clipped **{note['title']}** (`{note['category']}`) to your Notes & Flashcards Vault.\n\n"
+                    f"**Summary:** {note['summary']}"
+                )
+                ok_clip = True
+            except Exception as exc:
+                note = None
+                reply_text = f"Couldn't capture the screen right now: {exc}"
+                ok_clip = False
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "CLIPPER · ERROR" if is_err else "CLIPPER · NOTE",
+                "provider": "screen_clipper",
+                "model": "ultron-clipper",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": ok_clip, "user": user_msg, "assistant": assistant_msg, "note": note}
+
+        if norm_cmd in {"open notes", "open notes vault", "show flashcards", "open clipper", "notes vault"}:
+            self.broadcast({"type": "navigate", "page": "notes"})
+            summary = self.screen_clipper.get_summary()
+            reply_text = (
+                f"Opened your **Notes & Flashcards Vault**, Shannu — "
+                f"{summary['total']} notes and {summary['flashcards']} flashcards saved."
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "NOTES VAULT",
+                "provider": "screen_clipper",
+                "model": "ultron-clipper",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "summary": summary}
+
+        if norm_cmd in {
+            "enable music visualizer",
+            "music visualizer",
+            "start music visualizer",
+            "turn on music visualizer",
+        }:
+            vis = self.audio_visualizer.start(source="auto")
+            reply_text = (
+                f"Music-reactive core online on **{vis.get('device') or 'default audio'}**, Shannu."
+                if vis.get("ok")
+                else f"Music visualizer couldn't start: {vis.get('error') or 'no capture device found.'}"
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "VISUALIZER · LIVE" if vis.get("ok") else "VISUALIZER · STANDBY",
+                "provider": "audio_visualizer",
+                "model": "fft-12band",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": bool(vis.get("ok")), "user": user_msg, "assistant": assistant_msg, "visualizer": vis}
+
+        if norm_cmd in {
+            "disable music visualizer",
+            "stop music visualizer",
+            "turn off music visualizer",
+        }:
+            vis = self.audio_visualizer.stop()
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": "Music-reactive visualizer stopped. Neural core back to calm ambient mode.",
+                "badge": "VISUALIZER · OFF",
+                "provider": "audio_visualizer",
+                "model": "fft-12band",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "visualizer": vis}
+
+        if mood_info.get("quiet_requested") and len(norm_cmd.split()) <= 5:
+            self.cognition.update_comm_settings(quiet_mode=True)
+            self.tts.stop()
+            self.broadcast({"type": "cognition_update", "state": self.cognition.get_state(service=self)})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": "Got you — quiet mode is ON. I'll stay silent and reply in text until you say 'you can talk'.",
+                "badge": "QUIET MODE · ON",
+                "provider": "human_cognition",
+                "model": "ultron-mind",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=False, speak=False)
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "quiet_mode": True}
+
+        if norm_cmd in {"you can talk", "unmute voice", "exit quiet mode", "disable quiet mode", "talk again"}:
+            self.cognition.update_comm_settings(quiet_mode=False)
+            self.broadcast({"type": "cognition_update", "state": self.cognition.get_state(service=self)})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": "Back on voice, Shannu! What's up?",
+                "badge": "QUIET MODE · OFF",
+                "provider": "human_cognition",
+                "model": "ultron-mind",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(assistant_msg, extend_convo=(source == "voice"), speak=(source != "iphone"))
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "quiet_mode": False}
+
+        op_mode = match_operating_mode_command(cleaned)
+        if op_mode is not None:
+            mode_info = self.cognition.set_mode(op_mode)
+            cog_state = self.cognition.get_state(service=self)
+            self.broadcast({"type": "cognition_update", "state": cog_state})
+            self.emit_neural_pulse("ultron_core", "memory_graph", f"Mode: {mode_info['short_label']}", "execution", 1.2)
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": f"Switched to **{mode_info['label']}**, Shannu. {mode_info['tagline']}",
+                "badge": f"MODE · {mode_info['short_label']}",
+                "provider": "human_cognition",
+                "model": mode_info["id"],
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "mode": mode_info}
+
+        if norm_cmd in {"open mind", "open consciousness", "open cognition", "open digital twin", "ultron mind"}:
+            self.broadcast({"type": "navigate", "page": "mind"})
+            cog_state = self.cognition.get_state(service=self)
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": (
+                    f"Opened **ULTRON Mind**, Shannu — currently in **{cog_state['mode_info']['label']}** "
+                    f"with {cog_state['memory']['counts']['episodic']} episodic memories and "
+                    f"{cog_state['memory']['counts']['knowledge_graph']} knowledge graph edges."
+                ),
+                "badge": "ULTRON MIND",
+                "provider": "human_cognition",
+                "model": "ultron-mind",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "cognition": cog_state}
+
+        if norm_cmd in {"run dream mode", "enter dream mode", "dream mode"}:
+            dream = self.cognition.run_dream_mode(service=self)
+            self.broadcast({"type": "cognition_update", "state": self.cognition.get_state(service=self)})
+            self.emit_neural_pulse("memory_graph", "ultron_core", "Dream Mode consolidated", "memory", 1.2)
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": dream["insight"],
+                "badge": "DREAM MODE",
+                "provider": "human_cognition",
+                "model": "dream-engine",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "dream": dream}
+
+        if norm_cmd in {"run self diagnostics", "self diagnostics", "check your health", "ultron diagnostics"}:
+            diag = self.cognition.run_self_diagnostics(service=self)
+            self.broadcast({"type": "cognition_update", "state": self.cognition.get_state(service=self)})
+            top_tip = diag["architecture_suggestions"][0] if diag.get("architecture_suggestions") else "Systems look good."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": (
+                    f"Self-diagnostics complete, Shannu: **{diag['health_score']}/100 ({diag['status'].upper()})**. "
+                    f"{len(diag['failed_processes'])} failed process(es). Tip: {top_tip}"
+                ),
+                "badge": "SELF-DIAGNOSTICS",
+                "provider": "human_cognition",
+                "model": "diagnostics",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "diagnostics": diag}
+
+        habit_slot_map = {
+            "run daily habit": "auto",
+            "daily habit": "auto",
+            "afternoon check": "afternoon",
+            "evening summary": "evening",
+            "night plan": "night",
+        }
+        if norm_cmd in habit_slot_map:
+            hab = self.cognition.run_daily_habit(slot=habit_slot_map[norm_cmd], service=self)
+            self.broadcast({"type": "cognition_update", "state": self.cognition.get_state(service=self)})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": f"{hab['proactive_opener']}\n\n{hab['report']}",
+                "badge": f"HABIT · {hab['slot'].upper()}",
+                "provider": "human_cognition",
+                "model": "daily-habit",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "habit": hab}
+
+        if norm_cmd in {
+            "open polyglot",
+            "polyglot architecture",
+            "show language stack",
+            "polyglot stack",
+            "architecture mesh",
+        }:
+            poly_status = self.polyglot_mesh.get_status()
+            self.broadcast({"type": "navigate", "page": "polyglot"})
+            self.emit_neural_pulse("ultron_core", "coding_agent", "Polyglot Stack opened", "execution", 1.1)
+            sm = poly_status["summary"]
+            reply_text = (
+                f"Opened **ULTRON 7-Language Polyglot Stack** (Rust, C++, TypeScript, Go, Swift, C#, Python) — "
+                f"{sm['native_ready']}/{sm['total']} runtime-ready, {sm['compiled_binaries']} compiled native binary(ies)."
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "POLYGLOT · 7 LANGS",
+                "provider": "polyglot_mesh",
+                "model": "ultron-polyglot",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "polyglot": poly_status}
+
+        # ULTRON SHIELD AI Security Gate (prompt injection / command injection / secret exfiltration)
+        shield_scan = self.shield.scan_ai_input(cleaned, source=source)
+        if shield_scan["action"] == "BLOCK_REQUIRE_APPROVAL":
+            evt_res = self.shield.ingest_security_event(
+                source="ai_security",
+                event_type="prompt_or_command_injection",
+                device="Windows Laptop",
+                severity="high",
+                details=f"{shield_scan['explanation']} Threats: {', '.join(shield_scan['threats'])}",
+            )
+            self.broadcast({"type": "shield_update", "event": evt_res["event"]})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": evt_res["alert_banner"],
+                "badge": "SHIELD · BLOCKED",
+                "provider": "ultron_shield",
+                "model": "shield-ai-guard",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=False,
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": False, "blocked": True, "user": user_msg, "assistant": assistant_msg, "shield_scan": shield_scan}
+
+        if attachment_text:
+            file_scan = self.shield.scan_file_payload(attachment_name or "attachment", attachment_text)
+            if file_scan["verdict"] == "QUARANTINE":
+                evt_res = self.shield.ingest_security_event(
+                    source="ai_security",
+                    event_type="malicious_file_payload",
+                    device="Windows Laptop",
+                    severity="high",
+                    details=f"File '{file_scan['filename']}' flagged: {', '.join(file_scan['findings'])}",
+                )
+                self.broadcast({"type": "shield_update", "event": evt_res["event"]})
+                assistant_msg = {
+                    "id": uuid.uuid4().hex[:8],
+                    "role": "assistant",
+                    "content": evt_res["alert_banner"],
+                    "badge": "SHIELD · QUARANTINED",
+                    "provider": "ultron_shield",
+                    "model": "shield-file-guard",
+                    "latency_ms": 0,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+                self._emit_and_speak_reply(assistant_msg, extend_convo=False, speak=False)
+                return {"ok": False, "blocked": True, "user": user_msg, "assistant": assistant_msg, "file_scan": file_scan}
+
+        if norm_cmd in {"open shield", "ultron shield", "security dashboard", "open security", "shield dashboard"}:
+            shield_state = self.shield.get_state(service=self)
+            self.broadcast({"type": "navigate", "page": "shield"})
+            g_score = (shield_state.get("latest_guardian") or {}).get("shield_score")
+            score_txt = f" · Guardian Score {g_score}/100" if g_score is not None else ""
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": (
+                    f"Opened **ULTRON SHIELD**, Shannu — Posture **{shield_state['posture']} "
+                    f"({shield_state['posture_info']['name']})**{score_txt}, "
+                    f"{shield_state['pending_proposals_count']} pending approval(s)."
+                ),
+                "badge": f"SHIELD · POSTURE {shield_state['posture']}",
+                "provider": "ultron_shield",
+                "model": "ultron-shield",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "shield": shield_state}
+
+        if norm_cmd in {"run security guardian", "security guardian", "security audit", "scan security"}:
+            report = self.shield.run_guardian_audit(service=self)
+            self.broadcast({"type": "shield_update", "guardian": report})
+            top_rec = report["recommendations"][0] if report["recommendations"] else "All clear."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": (
+                    f"Security Guardian audit complete, Shannu: **{report['shield_score']}/100 (Grade {report['grade']})**. "
+                    f"Top recommendation: {top_rec}"
+                ),
+                "badge": "SHIELD · GUARDIAN",
+                "provider": "ultron_shield",
+                "model": "shield-guardian",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "guardian": report}
+
+        if norm_cmd in {"enable self protection", "self protection mode", "lockdown ultron", "activate lockdown"}:
+            sp = self.shield.set_self_protection(True, reason="Activated by owner voice/chat command.", service=self)
+            self.broadcast({"type": "shield_update", "self_protection": sp})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": (
+                    "**Self-Protection Mode ACTIVATED**, Shannu. SecurityGate tightened (MEDIUM & HIGH actions "
+                    "require explicit approval), security logs preserved, and iPhone alert queued."
+                ),
+                "badge": "SHIELD · LOCKDOWN",
+                "provider": "ultron_shield",
+                "model": "self-protection",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "self_protection": sp}
+
+        if norm_cmd in {"disable self protection", "stand down lockdown", "exit lockdown"}:
+            sp = self.shield.set_self_protection(False, service=self)
+            self.broadcast({"type": "shield_update", "self_protection": sp})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": "Self-Protection Mode stood down. Standard ULTRON SHIELD monitoring resumed.",
+                "badge": "SHIELD · ARMED",
+                "provider": "ultron_shield",
+                "model": "self-protection",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "self_protection": sp}
+
+        if norm_cmd in {"open cloud", "ultron cloud", "cloud core", "open cloud core"}:
+            cstate = self.cloud_bridge.get_state()
+            self.broadcast({"type": "navigate", "page": "cloud"})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": (
+                    f"Opened **ULTRON Cloud Core**, Shannu — Hybrid Mode **Option C**, "
+                    f"{len(cstate['pending_pc_handoffs'])} pending Continuity handoff(s), "
+                    f"{len(cstate['shared_memory'])} shared memory item(s)."
+                ),
+                "badge": "CLOUD CORE",
+                "provider": "cloud_core",
+                "model": cstate["config"].get("vllm_model", "cloud"),
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "cloud": cstate}
+
+        if any(
+            phrase in norm_cmd
+            for phrase in (
+                "remember this conversation",
+                "continue on my laptop",
+                "continue on my iphone",
+                "handoff to iphone",
+                "handoff to laptop",
+            )
+        ):
+            to_pc = "laptop" in norm_cmd
+            from_dev = "iphone-15" if to_pc else "windows-pc"
+            to_dev = "windows-pc" if to_pc else "iphone-15"
+            topic = str(self.cognition.get_state()["memory"]["short_term"].get("current_topic") or "Active Session")
+            handoff = self.cloud_bridge.create_handoff(
+                from_device=from_dev,
+                to_device=to_dev,
+                topic=topic,
+                summary=cleaned,
+            )
+            self.broadcast({"type": "cloud_update", "handoff": handoff})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": (
+                    f"Got it, Shannu — saved this conversation (`{topic}`) to **ULTRON Continuity** "
+                    f"for **{to_dev}**. It'll be waiting for you as soon as you switch devices."
+                ),
+                "badge": "CONTINUITY · SYNCED",
+                "provider": "cloud_core",
+                "model": "continuity",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "handoff": handoff}
+
+        if norm_cmd in {"check handoffs", "sync from iphone", "continue from iphone"}:
+            pend = self.cloud_bridge.get_pending_handoffs("windows-pc")
+            reply_text = (
+                f"{pend['welcome_banner']}\n\nLatest summary: {pend['pending'][0]['summary']}"
+                if pend["pending"]
+                else "No pending Continuity handoffs from your iPhone right now, Shannu."
+            )
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "CONTINUITY",
+                "provider": "cloud_core",
+                "model": "continuity",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, **pend}
+
+        if norm_cmd in {"open call guardian", "call guardian", "cloud receptionist", "open receptionist"}:
+            cg = self.call_guardian.get_state()
+            self.broadcast({"type": "navigate", "page": "guardian"})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": (
+                    f"Opened **ULTRON Call Guardian**, Shannu — "
+                    f"{'ACTIVE' if cg['config']['enabled'] else 'STANDBY'}, "
+                    f"{cg['pending_callbacks_count']} pending callback(s), {cg['emergency_count']} emergency alert(s)."
+                ),
+                "badge": "CALL GUARDIAN",
+                "provider": "call_guardian",
+                "model": "cloud-receptionist",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "call_guardian": cg}
+
+        if norm_cmd in {"enable call guardian", "turn on call guardian"}:
+            self.call_guardian.update_config(enabled=True)
+            cg = self.call_guardian.get_state()
+            self.broadcast({"type": "guardian_update", "state": cg})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": "Call Guardian is now ACTIVE and ready to screen forwarded calls.",
+                "badge": "CALL GUARDIAN · ON",
+                "provider": "call_guardian",
+                "model": "cloud-receptionist",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "call_guardian": cg}
+
+        if norm_cmd in {"disable call guardian", "turn off call guardian"}:
+            self.call_guardian.update_config(enabled=False)
+            cg = self.call_guardian.get_state()
+            self.broadcast({"type": "guardian_update", "state": cg})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": "Call Guardian is now on STANDBY.",
+                "badge": "CALL GUARDIAN · OFF",
+                "provider": "call_guardian",
+                "model": "cloud-receptionist",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "call_guardian": cg}
+
+        if norm_cmd in {"check missed callbacks", "who called me", "pending callbacks", "call guardian summary"}:
+            cg = self.call_guardian.get_state()
+            pending = [s for s in cg["sessions"] if s.get("callback_status") == "pending"]
+            if pending:
+                lines = [f"- **{s['caller_name']}** ({s['tier'].upper()}{' · EMERGENCY' if s['is_emergency'] else ''}): {s['summary']}" for s in pending[:5]]
+                reply_text = f"You have **{len(pending)}** pending callback(s), Shannu:\n" + "\n".join(lines)
+            else:
+                reply_text = "All clear, Shannu — no pending Call Guardian callbacks right now."
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": reply_text,
+                "badge": "CALL GUARDIAN",
+                "provider": "call_guardian",
+                "model": "cloud-receptionist",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "pending": pending}
+
+        if norm_cmd in {"open self heal", "ultron status", "system health", "reflex engine", "voice pipeline", "open reflex"}:
+            sh = self.self_heal.measure_status(service=self, check_network=False)
+            self.broadcast({"type": "navigate", "page": "selfheal"})
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": sh["status_banner"],
+                "badge": f"SELF-HEAL · {sh['system_health']}",
+                "provider": "self_heal",
+                "model": "ultron-self-heal",
+                "latency_ms": int(round(sh["avg_latency_ms"])),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "self_heal": sh}
+
+        if norm_cmd in {"run self heal", "heal ultron", "fix microphone", "recover voice", "self heal"}:
+            res_heal = self.self_heal.run_self_heal(service=self, check_network=False)
+            acts = "\n".join(f"- {a}" for a in res_heal["actions_taken"])
+            assistant_msg = {
+                "id": uuid.uuid4().hex[:8],
+                "role": "assistant",
+                "content": f"{res_heal['status_banner']}\n\nRecovery actions:\n{acts}",
+                "badge": "SELF-HEAL · RECOVERED",
+                "provider": "self_heal",
+                "model": "ultron-self-heal",
+                "latency_ms": 0,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            self._emit_and_speak_reply(
+                assistant_msg,
+                extend_convo=(source == "voice"),
+                speak=(source != "iphone" and not self.cognition.quiet_mode),
+            )
+            return {"ok": True, "user": user_msg, "assistant": assistant_msg, "self_heal": res_heal}
+
+        if not attachment_text and not agent_id:
+            reflex_hit = self.reflex_engine.try_handle(cleaned, controller=self.controller)
+            if reflex_hit is not None:
+                assistant_msg = {
+                    "id": uuid.uuid4().hex[:8],
+                    "role": "assistant",
+                    "content": reflex_hit["reply"],
+                    "badge": "REFLEX · LAYER 1",
+                    "provider": "reflex_engine",
+                    "model": reflex_hit["intent"],
+                    "latency_ms": int(round(reflex_hit["latency_ms"])),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+                self._emit_and_speak_reply(
+                    assistant_msg,
+                    extend_convo=(source == "voice"),
+                    speak=(source != "iphone" and not self.cognition.quiet_mode),
+                )
+                return {"ok": True, "user": user_msg, "assistant": assistant_msg, "reflex": reflex_hit}
 
         if norm_cmd in {"run tutor audit", "tutor audit", "grade ultron", "check ultron mastery"}:
             audit = self.tutor_engine.run_mastery_audit(self)
@@ -2446,6 +3614,16 @@ class UltronService:
                     badge = "OS ACTION · OFFLINE PLANNER"
                     provider = "os_control"
                     model = "offline_planner"
+                else:
+                    kb_hit = self.personal_kb.match_best(cleaned)
+                    if kb_hit is not None:
+                        mood_local = detect_mood(cleaned)
+                        reply_text = humanize_kb_answer(kb_hit["answer"], mood=mood_local["mood"])
+                        badge = f"PERSONAL KB · {str(kb_hit.get('category', 'trained')).upper()}"
+                        provider = "personal_kb"
+                        model = str(kb_hit.get("id") or "kb")
+                        self.memory_store.save_message("user", cleaned)
+                        self.memory_store.save_message("assistant", reply_text, provider=provider, model=model)
 
                 reply_text = strip_action_markup(reply_text)
                 if not reply_text:
@@ -2486,15 +3664,61 @@ class UltronService:
 
         should_speak = _should_speak_current(
             not (source == "autonomous" and action_result is not None and action_result.action_name == "play_yt_music")
+            and not self.cognition.quiet_mode
         )
-        if should_speak:
-            mp3_path, spoken = self.tts.prepare_audio(reply_text, cache_only=fast_tts_cache_only)
-            self.tts.speak_prepared_async(
-                mp3_path,
-                spoken,
-                on_playback_start=_emit_synced_reply,
-                on_finish=_after_tts,
+        try:
+            active_win_now = ""
+            try:
+                active_win_now = str(self.controller.get_active_window_title() or "")
+            except Exception:
+                pass
+            self.cognition.record_interaction(
+                cleaned,
+                reply_text,
+                mood_info=mood_info,
+                active_window=active_win_now,
             )
+        except Exception:
+            pass
+        if should_speak:
+            mood_voice = mood_info
+            active_p = self.brain.active_personality
+            base_rate = mood_voice.get("tts_rate") or active_p["tts_rate"]
+            adjusted_rate = self.cognition.adjust_tts_rate(base_rate)
+            target_pitch = mood_voice.get("tts_pitch") or active_p["tts_pitch"]
+            override_style = (adjusted_rate != active_p["tts_rate"]) or (target_pitch != active_p["tts_pitch"])
+            if override_style:
+                self.tts.set_style(adjusted_rate, target_pitch)
+            use_stream = (
+                self.voice_pipeline.streaming_tts_enabled
+                and hasattr(self.tts, "speak_streaming_async")
+                and (len(reply_text) > 120 or ". " in reply_text)
+            )
+            if use_stream:
+                if override_style:
+                    self.tts.set_style(adjusted_rate, target_pitch)
+                try:
+                    self.tts.speak_streaming_async(
+                        reply_text,
+                        on_first_sentence_start=_emit_synced_reply,
+                        on_finish=_after_tts,
+                        cache_only=fast_tts_cache_only,
+                    )
+                finally:
+                    if override_style:
+                        self.tts.set_style(active_p["tts_rate"], active_p["tts_pitch"])
+            else:
+                try:
+                    mp3_path, spoken = self.tts.prepare_audio(reply_text, cache_only=fast_tts_cache_only)
+                finally:
+                    if override_style:
+                        self.tts.set_style(active_p["tts_rate"], active_p["tts_pitch"])
+                self.tts.speak_prepared_async(
+                    mp3_path,
+                    spoken,
+                    on_playback_start=_emit_synced_reply,
+                    on_finish=_after_tts,
+                )
         else:
             self.broadcast({"type": "voice_state", "state": "idle"})
             _emit_synced_reply()
@@ -3142,6 +4366,7 @@ class UltronService:
         return {**result_payload, "registry": registry}
 
     def shutdown(self) -> None:
+        self.audio_visualizer.stop()
         self.direct_beacon.stop()
         self.screen_watcher.stop()
         self.autonomous_manager.stop()
@@ -3662,6 +4887,714 @@ def create_app(
         audit = await asyncio.to_thread(svc.tutor_engine.run_mastery_audit, svc)
         return {"ok": True, "audit": audit.model_dump(mode="json"), "status": svc.tutor_engine.get_status()}
 
+    @app.get("/api/tutor/kb")
+    async def api_tutor_kb_list(category: str | None = None, q: str = "") -> dict[str, Any]:
+        entries = await asyncio.to_thread(svc.personal_kb.list_entries, category, q)
+        return {"entries": entries, "summary": svc.personal_kb.get_summary()}
+
+    @app.post("/api/tutor/kb")
+    async def api_tutor_kb_add(req: TutorKbAddRequest) -> dict[str, Any]:
+        try:
+            entry = await asyncio.to_thread(
+                svc.personal_kb.add_entry,
+                req.question,
+                req.answer,
+                req.category,
+                req.tags,
+                "shannu",
+            )
+            svc.emit_neural_pulse("ultron_core", "memory_graph", f"Trained Q&A: {entry['question'][:40]}", "memory", 1.1)
+            return {"ok": True, "entry": entry, "summary": svc.personal_kb.get_summary()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/tutor/kb/{entry_id}")
+    async def api_tutor_kb_delete(entry_id: str) -> dict[str, Any]:
+        removed = await asyncio.to_thread(svc.personal_kb.delete_entry, entry_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Q&A entry not found")
+        return {"ok": True, "summary": svc.personal_kb.get_summary()}
+
+    @app.post("/api/tutor/kb/test")
+    async def api_tutor_kb_test(req: TutorKbTestRequest) -> dict[str, Any]:
+        matches = await asyncio.to_thread(svc.personal_kb.search, req.question, 3, req.category)
+        best = matches[0] if matches else None
+        return {"ok": True, "query": req.question, "best": best, "matches": matches}
+
+    @app.get("/api/visualizer/status")
+    async def api_visualizer_status() -> dict[str, Any]:
+        return svc.audio_visualizer.get_status()
+
+    @app.post("/api/visualizer/toggle")
+    async def api_visualizer_toggle(req: VisualizerToggleRequest) -> dict[str, Any]:
+        if req.enabled:
+            res = await asyncio.to_thread(svc.audio_visualizer.start, req.source)
+        else:
+            res = await asyncio.to_thread(svc.audio_visualizer.stop)
+        svc.broadcast({"type": "visualizer_status", "status": svc.audio_visualizer.get_status()})
+        return res
+
+    @app.get("/api/notes")
+    async def api_notes_list(category: str = "all", q: str = "") -> dict[str, Any]:
+        notes = await asyncio.to_thread(svc.screen_clipper.list_notes, category, q)
+        return {"notes": notes, "summary": svc.screen_clipper.get_summary()}
+
+    @app.post("/api/notes/clip-screen")
+    async def api_notes_clip_screen(req: ScreenClipRequest) -> dict[str, Any]:
+        win_title = req.active_window.strip()
+        if not win_title:
+            try:
+                win_title = str(svc.controller.get_active_window_title() or "")
+            except Exception:
+                win_title = ""
+        try:
+            note = await asyncio.to_thread(
+                svc.screen_clipper.capture_and_clip,
+                req.mode,
+                req.prompt,
+                svc.brain,
+                win_title,
+            )
+            svc.broadcast({"type": "note_clipped", "note": note})
+            svc.emit_neural_pulse("vision_watcher", "memory_graph", f"Clipped: {note['title'][:36]}", "memory", 1.15)
+            return {"ok": True, "note": note, "summary": svc.screen_clipper.get_summary()}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Screen clip failed: {exc}")
+
+    @app.post("/api/notes/clip-text")
+    async def api_notes_clip_text(req: TextClipRequest) -> dict[str, Any]:
+        try:
+            note = await asyncio.to_thread(
+                svc.screen_clipper.clip_text,
+                req.title,
+                req.text,
+                req.category,
+                svc.brain,
+            )
+            svc.broadcast({"type": "note_clipped", "note": note})
+            svc.emit_neural_pulse("ultron_core", "memory_graph", f"Text clip: {note['title'][:36]}", "memory", 1.05)
+            return {"ok": True, "note": note, "summary": svc.screen_clipper.get_summary()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/notes/{note_id}/pin")
+    async def api_notes_pin(note_id: str) -> dict[str, Any]:
+        note = await asyncio.to_thread(svc.screen_clipper.toggle_pin, note_id)
+        if note is None:
+            raise HTTPException(status_code=404, detail="Note not found")
+        return {"ok": True, "note": note, "summary": svc.screen_clipper.get_summary()}
+
+    @app.post("/api/notes/{note_id}/promote-kb")
+    async def api_notes_promote_kb(note_id: str) -> dict[str, Any]:
+        note = await asyncio.to_thread(svc.screen_clipper.get_note, note_id)
+        if note is None:
+            raise HTTPException(status_code=404, detail="Note not found")
+        cards = note.get("flashcards") or []
+        promoted: list[dict[str, Any]] = []
+        note_cat = str(note.get("category") or "notes").lower()
+        kb_cat = "tech" if note_cat in ("error", "code") else "academics" if note_cat == "lecture" else "custom"
+        for card in cards:
+            q = str(card.get("q") or "").strip()
+            a = str(card.get("a") or "").strip()
+            if not q or not a:
+                continue
+            try:
+                entry = await asyncio.to_thread(
+                    svc.personal_kb.add_entry,
+                    q,
+                    a,
+                    kb_cat,
+                    ["clipper", note_cat],
+                    "screen_clipper",
+                )
+                promoted.append(entry)
+            except Exception:
+                continue
+        if promoted:
+            svc.emit_neural_pulse("ultron_core", "memory_graph", f"Promoted {len(promoted)} flashcards", "memory", 1.15)
+        return {
+            "ok": True,
+            "promoted_count": len(promoted),
+            "promoted": promoted,
+            "kb_summary": svc.personal_kb.get_summary(),
+        }
+
+    @app.delete("/api/notes/{note_id}")
+    async def api_notes_delete(note_id: str) -> dict[str, Any]:
+        removed = await asyncio.to_thread(svc.screen_clipper.delete_note, note_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Note not found")
+        return {"ok": True, "summary": svc.screen_clipper.get_summary()}
+
+    # ---------------- Phase 25: Humanized Cognitive OS ----------------
+    @app.get("/api/cognition/state")
+    async def api_cognition_state() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.cognition.get_state, svc)
+
+    @app.post("/api/cognition/mode")
+    async def api_cognition_set_mode(req: OperatingModeRequest) -> dict[str, Any]:
+        try:
+            mode = await asyncio.to_thread(svc.cognition.set_mode, req.mode)
+            state = await asyncio.to_thread(svc.cognition.get_state, svc)
+            svc.broadcast({"type": "cognition_update", "state": state})
+            return {"ok": True, "mode": mode, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/cognition/comm")
+    async def api_cognition_comm(req: CommSettingsRequest) -> dict[str, Any]:
+        comm = await asyncio.to_thread(
+            svc.cognition.update_comm_settings,
+            req.quiet_mode,
+            req.speaking_speed,
+            req.language,
+            req.face_consent_enabled,
+        )
+        if req.quiet_mode:
+            svc.tts.stop()
+        state = await asyncio.to_thread(svc.cognition.get_state, svc)
+        svc.broadcast({"type": "cognition_update", "state": state})
+        return {"ok": True, "comm": comm, "state": state}
+
+    @app.post("/api/cognition/quiet")
+    async def api_cognition_quiet(req: ToggleRequest) -> dict[str, Any]:
+        comm = await asyncio.to_thread(svc.cognition.update_comm_settings, req.enabled)
+        if req.enabled:
+            svc.tts.stop()
+        state = await asyncio.to_thread(svc.cognition.get_state, svc)
+        svc.broadcast({"type": "cognition_update", "state": state})
+        return {"ok": True, "quiet_mode": comm["quiet_mode"], "state": state}
+
+    @app.post("/api/cognition/memory/episodic")
+    async def api_cognition_add_episodic(req: EpisodicMemoryRequest) -> dict[str, Any]:
+        try:
+            item = await asyncio.to_thread(
+                svc.cognition.add_episodic_memory, req.event, req.emotion, req.importance, req.tags
+            )
+            state = await asyncio.to_thread(svc.cognition.get_state, svc)
+            svc.broadcast({"type": "cognition_update", "state": state})
+            return {"ok": True, "item": item, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/cognition/memory/graph")
+    async def api_cognition_add_graph(req: GraphTripleRequest) -> dict[str, Any]:
+        try:
+            item = await asyncio.to_thread(
+                svc.cognition.add_graph_triple, req.subject, req.relation, req.object, req.confidence, "user"
+            )
+            state = await asyncio.to_thread(svc.cognition.get_state, svc)
+            svc.broadcast({"type": "cognition_update", "state": state})
+            return {"ok": True, "item": item, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/cognition/memory/procedural")
+    async def api_cognition_add_procedural(req: ProceduralSkillRequest) -> dict[str, Any]:
+        try:
+            item = await asyncio.to_thread(svc.cognition.add_procedural_skill, req.name, req.trigger, req.steps)
+            state = await asyncio.to_thread(svc.cognition.get_state, svc)
+            svc.broadcast({"type": "cognition_update", "state": state})
+            return {"ok": True, "item": item, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/cognition/memory/{memory_type}/{item_id}")
+    async def api_cognition_delete_memory(memory_type: str, item_id: str) -> dict[str, Any]:
+        removed = await asyncio.to_thread(svc.cognition.delete_memory_item, memory_type, item_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        state = await asyncio.to_thread(svc.cognition.get_state, svc)
+        svc.broadcast({"type": "cognition_update", "state": state})
+        return {"ok": True, "state": state}
+
+    @app.post("/api/cognition/contacts")
+    async def api_cognition_add_contact(req: ContactAddRequest) -> dict[str, Any]:
+        try:
+            item = await asyncio.to_thread(
+                svc.cognition.add_contact,
+                req.name,
+                req.relation,
+                req.style,
+                req.language,
+                req.privacy_level,
+                req.notes,
+            )
+            state = await asyncio.to_thread(svc.cognition.get_state, svc)
+            svc.broadcast({"type": "cognition_update", "state": state})
+            return {"ok": True, "contact": item, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/cognition/contacts/{contact_id}")
+    async def api_cognition_delete_contact(contact_id: str) -> dict[str, Any]:
+        removed = await asyncio.to_thread(svc.cognition.delete_contact, contact_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Contact not found or protected")
+        state = await asyncio.to_thread(svc.cognition.get_state, svc)
+        svc.broadcast({"type": "cognition_update", "state": state})
+        return {"ok": True, "state": state}
+
+    @app.post("/api/cognition/speaker")
+    async def api_cognition_set_speaker(req: SpeakerSetRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.cognition.set_active_speaker, req.name)
+        state = await asyncio.to_thread(svc.cognition.get_state, svc)
+        svc.broadcast({"type": "cognition_update", "state": state})
+        return {"ok": True, **res, "state": state}
+
+    @app.post("/api/cognition/draft-message")
+    async def api_cognition_draft_message(req: DraftMessageRequest) -> dict[str, Any]:
+        try:
+            draft = await asyncio.to_thread(
+                svc.cognition.draft_message, req.recipient, req.intent, req.formality, req.language, svc.brain
+            )
+            return {"ok": True, **draft}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/cognition/summarize-meeting")
+    async def api_cognition_summarize_meeting(req: MeetingSummaryRequest) -> dict[str, Any]:
+        try:
+            summary = await asyncio.to_thread(svc.cognition.summarize_meeting, req.transcript, svc.brain)
+            return {"ok": True, **summary}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/cognition/plan")
+    async def api_cognition_plan(req: IndependentPlanRequest) -> dict[str, Any]:
+        try:
+            plan = await asyncio.to_thread(svc.cognition.analyze_and_plan, req.goal, req.context, svc.brain)
+            state = await asyncio.to_thread(svc.cognition.get_state, svc)
+            svc.broadcast({"type": "cognition_update", "state": state})
+            return {"ok": True, "plan": plan, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/cognition/reflect")
+    async def api_cognition_reflect(req: ReflectionRequest) -> dict[str, Any]:
+        try:
+            reflection = await asyncio.to_thread(
+                svc.cognition.reflect_on_outcome, req.title, req.outcome, req.success, req.lesson
+            )
+            state = await asyncio.to_thread(svc.cognition.get_state, svc)
+            svc.broadcast({"type": "cognition_update", "state": state})
+            return {"ok": True, "reflection": reflection, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/cognition/habit/run")
+    async def api_cognition_habit_run(req: HabitRunRequest) -> dict[str, Any]:
+        habit = await asyncio.to_thread(svc.cognition.run_daily_habit, req.slot, svc)
+        state = await asyncio.to_thread(svc.cognition.get_state, svc)
+        svc.broadcast({"type": "cognition_update", "state": state})
+        return {"ok": True, "habit": habit, "state": state}
+
+    @app.post("/api/cognition/diagnostics")
+    async def api_cognition_diagnostics() -> dict[str, Any]:
+        diag = await asyncio.to_thread(svc.cognition.run_self_diagnostics, svc)
+        state = await asyncio.to_thread(svc.cognition.get_state, svc)
+        svc.broadcast({"type": "cognition_update", "state": state})
+        return {"ok": True, "diagnostics": diag, "state": state}
+
+    @app.post("/api/cognition/dream")
+    async def api_cognition_dream() -> dict[str, Any]:
+        dream = await asyncio.to_thread(svc.cognition.run_dream_mode, svc)
+        state = await asyncio.to_thread(svc.cognition.get_state, svc)
+        svc.broadcast({"type": "cognition_update", "state": state})
+        return {"ok": True, "dream": dream, "state": state}
+
+    @app.post("/api/cognition/curiosity")
+    async def api_cognition_curiosity(req: CuriosityRequest) -> dict[str, Any]:
+        try:
+            item = await asyncio.to_thread(svc.cognition.add_curiosity_topic, req.topic, req.run_now, svc.brain)
+            state = await asyncio.to_thread(svc.cognition.get_state, svc)
+            svc.broadcast({"type": "cognition_update", "state": state})
+            return {"ok": True, "item": item, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/cognition/senses/analyze")
+    async def api_cognition_senses_analyze(req: SenseAnalyzeRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.cognition.analyze_sense, req.task, svc)
+        return res
+
+    # ---------------- Phase 26: 7-Language Polyglot Mesh ----------------
+    @app.get("/api/polyglot/status")
+    async def api_polyglot_status() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.polyglot_mesh.get_status)
+
+    @app.post("/api/polyglot/build/{lang_id}")
+    async def api_polyglot_build(lang_id: str) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.polyglot_mesh.build_service, lang_id)
+        return {**res, "status": await asyncio.to_thread(svc.polyglot_mesh.get_status)}
+
+    @app.post("/api/polyglot/rust/audit")
+    async def api_polyglot_rust_audit(req: PolyglotAuditRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.polyglot_mesh.run_rust_security_audit, req.command)
+
+    @app.post("/api/polyglot/cpp/ik")
+    async def api_polyglot_cpp_ik(req: PolyglotIkRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.polyglot_mesh.run_cpp_robotics_ik, req.x, req.y, req.l1, req.l2)
+
+    @app.post("/api/polyglot/cpp/kalman")
+    async def api_polyglot_cpp_kalman(req: PolyglotKalmanRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.polyglot_mesh.run_cpp_kalman, req.readings)
+
+    @app.post("/api/polyglot/go/probe")
+    async def api_polyglot_go_probe(req: PolyglotProbeRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.polyglot_mesh.run_go_device_probe, req.targets)
+
+    @app.post("/api/polyglot/csharp/inspect")
+    async def api_polyglot_csharp_inspect(req: PolyglotWindowsInspectRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.polyglot_mesh.run_csharp_windows_inspect, req.action)
+
+    # ---------------- Phase 27: ULTRON SHIELD ----------------
+    @app.get("/api/shield/state")
+    async def api_shield_state() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.shield.get_state, svc)
+
+    @app.post("/api/shield/posture")
+    async def api_shield_posture(req: ShieldPostureRequest) -> dict[str, Any]:
+        try:
+            info = await asyncio.to_thread(svc.shield.set_posture, req.posture)
+            state = await asyncio.to_thread(svc.shield.get_state, svc)
+            svc.broadcast({"type": "shield_update", "state": state})
+            return {"ok": True, "posture": info, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/shield/permission-level")
+    async def api_shield_permission_level(req: ShieldPermissionRequest) -> dict[str, Any]:
+        lvl = await asyncio.to_thread(svc.shield.set_max_auto_permission_level, req.max_auto_level)
+        state = await asyncio.to_thread(svc.shield.get_state, svc)
+        svc.broadcast({"type": "shield_update", "state": state})
+        return {"ok": True, "max_auto_level": lvl, "state": state}
+
+    @app.post("/api/shield/scan-ai")
+    async def api_shield_scan_ai(req: ShieldAiScanRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.shield.scan_ai_input, req.text, req.source)
+
+    @app.post("/api/shield/scan-file")
+    async def api_shield_scan_file(req: ShieldFileScanRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.shield.scan_file_payload, req.filename, req.content)
+
+    @app.post("/api/shield/ingest-event")
+    async def api_shield_ingest_event(req: ShieldEventIngestRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(
+            svc.shield.ingest_security_event,
+            req.source,
+            req.event_type,
+            req.device,
+            req.severity,
+            req.details,
+            req.indicator,
+        )
+        state = await asyncio.to_thread(svc.shield.get_state, svc)
+        svc.broadcast({"type": "shield_update", "state": state})
+        return {"ok": True, **res, "state": state}
+
+    @app.post("/api/shield/proposals/{proposal_id}/resolve")
+    async def api_shield_resolve_proposal(proposal_id: str, req: ShieldProposalResolveRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.shield.resolve_response_proposal, proposal_id, req.approved)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Proposal not found")
+        state = await asyncio.to_thread(svc.shield.get_state, svc)
+        svc.broadcast({"type": "shield_update", "state": state})
+        return {"ok": True, "proposal": res, "state": state}
+
+    @app.post("/api/shield/integrity/scan")
+    async def api_shield_integrity_scan(req: ShieldIntegrityRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.shield.scan_file_integrity, None, req.reset_baseline)
+        state = await asyncio.to_thread(svc.shield.get_state, svc)
+        svc.broadcast({"type": "shield_update", "state": state})
+        return {"ok": True, "fim": res, "state": state}
+
+    @app.post("/api/shield/guardian/run")
+    async def api_shield_guardian_run() -> dict[str, Any]:
+        report = await asyncio.to_thread(svc.shield.run_guardian_audit, svc)
+        state = await asyncio.to_thread(svc.shield.get_state, svc)
+        svc.broadcast({"type": "shield_update", "state": state})
+        return {"ok": True, "guardian": report, "state": state}
+
+    @app.post("/api/shield/self-protection")
+    async def api_shield_self_protection(req: ShieldSelfProtectionRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.shield.set_self_protection, req.enabled, req.reason, svc)
+        state = await asyncio.to_thread(svc.shield.get_state, svc)
+        svc.broadcast({"type": "shield_update", "state": state})
+        return {"ok": True, **res, "state": state}
+
+    @app.post("/api/shield/ioc")
+    async def api_shield_add_ioc(req: ShieldIocRequest) -> dict[str, Any]:
+        try:
+            item = await asyncio.to_thread(
+                svc.shield.add_ioc, req.indicator, req.kind, req.severity, req.source, req.note
+            )
+            state = await asyncio.to_thread(svc.shield.get_state, svc)
+            svc.broadcast({"type": "shield_update", "state": state})
+            return {"ok": True, "ioc": item, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/shield/ioc/{ioc_id}")
+    async def api_shield_delete_ioc(ioc_id: str) -> dict[str, Any]:
+        removed = await asyncio.to_thread(svc.shield.delete_ioc, ioc_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="IOC not found")
+        state = await asyncio.to_thread(svc.shield.get_state, svc)
+        svc.broadcast({"type": "shield_update", "state": state})
+        return {"ok": True, "state": state}
+
+    # ---------------- Phase 28: ULTRON Cloud Core & Continuity ----------------
+    @app.get("/api/cloud/state")
+    async def api_cloud_state() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.cloud_bridge.get_state)
+
+    @app.post("/api/cloud/config")
+    async def api_cloud_config(req: CloudConfigRequest) -> dict[str, Any]:
+        cfg = await asyncio.to_thread(
+            svc.cloud_bridge.update_config,
+            req.cloud_url,
+            req.device_token,
+            req.inference_backend,
+            req.vllm_model,
+        )
+        state = await asyncio.to_thread(svc.cloud_bridge.get_state)
+        svc.broadcast({"type": "cloud_update", "state": state})
+        return {"ok": True, "config": cfg, "state": state}
+
+    @app.post("/api/cloud/health")
+    async def api_cloud_health() -> dict[str, Any]:
+        health = await asyncio.to_thread(svc.cloud_bridge.probe_cloud_health)
+        state = await asyncio.to_thread(svc.cloud_bridge.get_state)
+        return {"ok": True, "health": health, "state": state}
+
+    @app.post("/api/cloud/handoff")
+    async def api_cloud_handoff(req: CloudHandoffRequest) -> dict[str, Any]:
+        handoff = await asyncio.to_thread(
+            svc.cloud_bridge.create_handoff,
+            req.from_device,
+            req.to_device,
+            req.topic,
+            req.summary,
+            req.messages,
+            req.artifacts,
+        )
+        state = await asyncio.to_thread(svc.cloud_bridge.get_state)
+        svc.broadcast({"type": "cloud_update", "state": state})
+        return {"ok": True, "handoff": handoff, "state": state}
+
+    @app.post("/api/cloud/handoff/{handoff_id}/ack")
+    async def api_cloud_handoff_ack(handoff_id: str) -> dict[str, Any]:
+        handoff = await asyncio.to_thread(svc.cloud_bridge.ack_handoff, handoff_id)
+        if handoff is None:
+            raise HTTPException(status_code=404, detail="Handoff not found")
+        state = await asyncio.to_thread(svc.cloud_bridge.get_state)
+        svc.broadcast({"type": "cloud_update", "state": state})
+        return {"ok": True, "handoff": handoff, "state": state}
+
+    @app.post("/api/cloud/memory/sync")
+    async def api_cloud_memory_sync(req: CloudMemorySyncRequest) -> dict[str, Any]:
+        if not req.content.strip():
+            raise HTTPException(status_code=400, detail="Content cannot be empty")
+        item = await asyncio.to_thread(svc.cloud_bridge.sync_memory, req.content, req.category, req.source_device)
+        state = await asyncio.to_thread(svc.cloud_bridge.get_state)
+        svc.broadcast({"type": "cloud_update", "state": state})
+        return {"ok": True, "item": item, "state": state}
+
+    @app.post("/api/cloud/notify-mobile")
+    async def api_cloud_notify_mobile(req: CloudNotifyMobileRequest) -> dict[str, Any]:
+        note = await asyncio.to_thread(svc.cloud_bridge.send_mobile_notification, req.title, req.body, req.priority)
+        state = await asyncio.to_thread(svc.cloud_bridge.get_state)
+        svc.broadcast({"type": "cloud_update", "state": state})
+        return {"ok": True, "notification": note, "state": state}
+
+    @app.post("/api/cloud/route-preview")
+    async def api_cloud_route_preview(req: CloudRoutePreviewRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            svc.cloud_bridge.decide_hybrid_route,
+            req.internet_available,
+            req.laptop_online,
+            req.task_type,
+        )
+
+    # ---------------- Phase 29: Call Guardian & Cloud Receptionist ----------------
+    async def _parse_twiml_fields(request: Request) -> dict[str, str]:
+        from urllib.parse import parse_qs
+
+        fields: dict[str, str] = {k: str(v) for k, v in request.query_params.items()}
+        body_bytes = await request.body()
+        if body_bytes:
+            ctype = (request.headers.get("content-type") or "").lower()
+            raw = body_bytes.decode("utf-8", errors="ignore").strip()
+            if "json" in ctype or raw.startswith("{"):
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        for k, v in parsed.items():
+                            fields[str(k)] = str(v)
+                except Exception:
+                    pass
+            else:
+                for k, vals in parse_qs(raw).items():
+                    if vals:
+                        fields[str(k)] = str(vals[0])
+        return fields
+
+    @app.get("/api/call-guardian/state")
+    async def api_cg_state() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.call_guardian.get_state)
+
+    @app.post("/api/call-guardian/config")
+    async def api_cg_config(req: CallGuardianConfigRequest) -> dict[str, Any]:
+        cfg = await asyncio.to_thread(
+            svc.call_guardian.update_config,
+            req.enabled,
+            req.owner_name,
+            req.forwarding_number,
+            req.voice_name,
+            req.tier_greetings,
+        )
+        state = await asyncio.to_thread(svc.call_guardian.get_state)
+        svc.broadcast({"type": "guardian_update", "state": state})
+        return {"ok": True, "config": cfg, "state": state}
+
+    @app.post("/api/call-guardian/contacts")
+    async def api_cg_add_contact(req: CallGuardianContactRequest) -> dict[str, Any]:
+        try:
+            item = await asyncio.to_thread(
+                svc.call_guardian.add_contact,
+                req.name,
+                req.phone,
+                req.tier,
+                req.custom_greeting,
+                req.notes,
+            )
+            state = await asyncio.to_thread(svc.call_guardian.get_state)
+            svc.broadcast({"type": "guardian_update", "state": state})
+            return {"ok": True, "contact": item, "state": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/call-guardian/contacts/{contact_id}")
+    async def api_cg_delete_contact(contact_id: str) -> dict[str, Any]:
+        removed = await asyncio.to_thread(svc.call_guardian.delete_contact, contact_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Contact not found")
+        state = await asyncio.to_thread(svc.call_guardian.get_state)
+        svc.broadcast({"type": "guardian_update", "state": state})
+        return {"ok": True, "state": state}
+
+    @app.post("/api/call-guardian/simulate")
+    async def api_cg_simulate(req: CallGuardianSimulateRequest) -> dict[str, Any]:
+        session = await asyncio.to_thread(
+            svc.call_guardian.handle_incoming_call,
+            req.caller_name,
+            req.phone,
+            req.transcript,
+            req.trigger,
+            svc.brain,
+            svc,
+        )
+        state = await asyncio.to_thread(svc.call_guardian.get_state)
+        svc.broadcast({"type": "guardian_update", "state": state})
+        return {"ok": True, "session": session, "state": state}
+
+    @app.post("/api/call-guardian/callbacks/{session_id}/resolve")
+    async def api_cg_resolve_callback(session_id: str, req: CallGuardianCallbackResolveRequest) -> dict[str, Any]:
+        session = await asyncio.to_thread(svc.call_guardian.resolve_callback, session_id, req.status)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Call session not found")
+        state = await asyncio.to_thread(svc.call_guardian.get_state)
+        svc.broadcast({"type": "guardian_update", "state": state})
+        return {"ok": True, "session": session, "state": state}
+
+    @app.post("/api/call-guardian/webhook/incoming")
+    async def api_cg_webhook_incoming(request: Request) -> Response:
+        fields = await _parse_twiml_fields(request)
+        caller = fields.get("CallerName") or fields.get("From") or ""
+        phone = fields.get("From") or ""
+        xml = svc.call_guardian.build_twiml_incoming(
+            caller_name=caller,
+            phone=phone,
+            gather_action_url="/api/call-guardian/webhook/gather",
+        )
+        return Response(content=xml, media_type="application/xml")
+
+    @app.post("/api/call-guardian/webhook/gather")
+    async def api_cg_webhook_gather(request: Request) -> Response:
+        fields = await _parse_twiml_fields(request)
+        caller = fields.get("CallerName") or fields.get("From") or "Unknown Caller"
+        phone = fields.get("From") or ""
+        speech = fields.get("SpeechResult") or fields.get("message") or ""
+        session = await asyncio.to_thread(
+            svc.call_guardian.handle_incoming_call,
+            caller,
+            phone,
+            speech,
+            "twilio_webhook",
+            svc.brain,
+            svc,
+        )
+        state = await asyncio.to_thread(svc.call_guardian.get_state)
+        svc.broadcast({"type": "guardian_update", "state": state})
+        xml = svc.call_guardian.build_twiml_confirmation(is_emergency=bool(session["is_emergency"]))
+        return Response(content=xml, media_type="application/xml")
+
+    # ---------------- Phase 30: Reflex Engine, Voice Pipeline & Self-Heal ----------------
+    @app.get("/api/self-heal/status")
+    async def api_self_heal_status(check_network: bool = False) -> dict[str, Any]:
+        sh = await asyncio.to_thread(svc.self_heal.measure_status, svc, check_network)
+        return {
+            **sh,
+            "reflex": svc.reflex_engine.get_metrics(),
+            "voice_pipeline": await asyncio.to_thread(svc.voice_pipeline.get_state),
+        }
+
+    @app.post("/api/self-heal/recover")
+    async def api_self_heal_recover() -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.self_heal.run_self_heal, svc, False)
+        svc.broadcast({"type": "self_heal_update", "status": res["after"]})
+        return {
+            **res,
+            "reflex": svc.reflex_engine.get_metrics(),
+            "voice_pipeline": await asyncio.to_thread(svc.voice_pipeline.get_state),
+        }
+
+    @app.post("/api/reflex/test")
+    async def api_reflex_test(req: ReflexTestRequest) -> dict[str, Any]:
+        classification = svc.reflex_engine.classify_layer(req.text)
+        preview = svc.reflex_engine.try_handle(req.text, controller=None, execute_actions=False)
+        return {
+            "ok": True,
+            "text": req.text,
+            "classification": classification,
+            "preview": preview,
+            "metrics": svc.reflex_engine.get_metrics(),
+        }
+
+    @app.get("/api/voice-pipeline/mics")
+    async def api_voice_pipeline_mics() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.voice_pipeline.get_state)
+
+    @app.post("/api/voice-pipeline/config")
+    async def api_voice_pipeline_config(req: VoicePipelineConfigRequest) -> dict[str, Any]:
+        cfg = await asyncio.to_thread(
+            svc.voice_pipeline.update_config,
+            req.mic_device_index,
+            req.mic_device_name,
+            req.sensitivity,
+            req.frame_size,
+            req.silence_timeout_ms,
+            req.streaming_tts_enabled,
+            req.noise_suppression,
+        )
+        return {"ok": True, "config": cfg, "state": await asyncio.to_thread(svc.voice_pipeline.get_state)}
+
+    @app.post("/api/voice-pipeline/calibrate")
+    async def api_voice_pipeline_calibrate() -> dict[str, Any]:
+        cal = await asyncio.to_thread(svc.voice_pipeline.calibrate_noise_floor, 0.35)
+        return {**cal, "state": await asyncio.to_thread(svc.voice_pipeline.get_state)}
+
     @app.get("/api/mobile/pairing")
     async def api_mobile_pairing_status(include_token: bool = False) -> dict[str, Any]:
         return await asyncio.to_thread(svc.get_mobile_pairing_status, include_token)
@@ -3957,6 +5890,110 @@ def create_app(
             "direct_clients": len(svc._direct_clients),
             "queued_to_direct": len(svc._direct_clients) > 0,
         }
+
+    @app.get("/api/devstudio/state")
+    async def api_devstudio_state() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.get_state, svc.brain)
+
+    @app.post("/api/devstudio/workspace/create")
+    async def api_devstudio_workspace_create(req: DevWorkspaceCreateRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.dev_studio.create_workspace, req.name, req.template, req.custom_path)
+        if res.get("ok"):
+            svc.record_activity(f"Dev Studio project created: {res['workspace']}", "coding")
+        return res
+
+    @app.post("/api/devstudio/workspace/select")
+    async def api_devstudio_workspace_select(req: DevWorkspaceSelectRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.select_workspace, req.path)
+
+    @app.get("/api/devstudio/files")
+    async def api_devstudio_files(workspace: str | None = None) -> dict[str, Any]:
+        tree = await asyncio.to_thread(svc.dev_studio.list_tree, workspace)
+        return {"ok": True, "workspace": workspace or svc.dev_studio.get_state(svc.brain)["active_workspace"], "tree": tree}
+
+    @app.get("/api/devstudio/file")
+    async def api_devstudio_read_file(path: str, workspace: str | None = None) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.read_workspace_file, path, workspace)
+
+    @app.post("/api/devstudio/file")
+    async def api_devstudio_write_file(req: DevFileWriteRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.write_workspace_file, req.path, req.content, req.workspace)
+
+    @app.delete("/api/devstudio/file")
+    async def api_devstudio_delete_file(path: str, workspace: str | None = None) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.delete_workspace_file, path, workspace)
+
+    @app.post("/api/devstudio/terminal")
+    async def api_devstudio_terminal(req: DevTerminalRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.run_workspace_command, req.command, req.workspace, req.timeout)
+
+    @app.post("/api/devstudio/ollama/start")
+    async def api_devstudio_ollama_start() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.start_ollama_server)
+
+    @app.post("/api/devstudio/ollama/pull")
+    async def api_devstudio_ollama_pull(req: DevOllamaPullRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.pull_ollama_model, req.model)
+
+    @app.post("/api/devstudio/ollama/launch")
+    async def api_devstudio_ollama_launch(req: DevOllamaLaunchRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(
+            svc.dev_studio.launch_ollama_tool,
+            req.tool_id,
+            req.workspace,
+            req.model,
+            req.config_only,
+            req.auto_yes,
+        )
+        if res.get("ok"):
+            svc.record_activity(f"Launched `{res['command']}`", "coding")
+        return res
+
+    @app.post("/api/devstudio/model")
+    async def api_devstudio_select_model(req: DevModelSelectRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.select_model, req.provider, req.model_id, req.effort, svc.brain)
+
+    @app.post("/api/devstudio/build/start")
+    async def api_devstudio_build_start(req: DevBuildStartRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.dev_studio.start_build_task, req.goal, req.workspace, req.effort, svc.brain, req.max_steps)
+        if res.get("ok"):
+            svc.record_activity(f"Dev Studio autonomous build started: {req.goal[:48]}", "coding")
+        return res
+
+    @app.post("/api/devstudio/build/stop")
+    async def api_devstudio_build_stop(task_id: str) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.stop_build_task, task_id)
+
+    @app.post("/api/devstudio/ask")
+    async def api_devstudio_ask(req: DevAskRequest) -> dict[str, Any]:
+        return await asyncio.to_thread(svc.dev_studio.ask_accurate_ai, req.question, req.workspace, req.active_file, req.effort, svc.brain)
+
+    @app.get("/api/portfolio")
+    async def api_portfolio_get() -> dict[str, Any]:
+        return await asyncio.to_thread(svc.portfolio.get_portfolio)
+
+    @app.post("/api/portfolio")
+    async def api_portfolio_update(req: PortfolioUpdateRequest) -> dict[str, Any]:
+        patch = {k: v for k, v in req.model_dump().items() if v is not None}
+        updated = await asyncio.to_thread(svc.portfolio.update_portfolio, patch)
+        svc.broadcast({"type": "portfolio_update", "portfolio": updated})
+        return {"ok": True, "portfolio": updated}
+
+    @app.post("/api/portfolio/sync-github")
+    async def api_portfolio_sync_github(req: PortfolioSyncRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.portfolio.sync_github, req.username)
+        if res.get("ok"):
+            svc.broadcast({"type": "portfolio_update", "portfolio": res["portfolio"]})
+            svc.record_activity(f"Synced {res.get('synced_repos', 0)} GitHub repos into Portfolio", "system")
+        return res
+
+    @app.post("/api/portfolio/dispatch")
+    async def api_portfolio_dispatch(req: PortfolioDispatchRequest) -> dict[str, Any]:
+        res = await asyncio.to_thread(svc.portfolio.submit_dispatch, req.sender, req.contact, req.message)
+        if res.get("ok"):
+            svc.broadcast({"type": "portfolio_update", "portfolio": res["portfolio"]})
+            svc.record_activity(f"Portfolio dispatch received from {req.sender}", "system")
+        return res
 
     @app.post("/api/comms/read")
     async def api_comms_mark_read(req: CommsReadRequest) -> dict[str, Any]:

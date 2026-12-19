@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mic, AudioWaveform, Sparkles, Network } from 'lucide-react';
+import { Mic, AudioWaveform, Sparkles, Network, AudioLines, Camera } from 'lucide-react';
 import AICore from '../components/AICore.jsx';
 import PersonalityBar from '../components/PersonalityBar.jsx';
 
@@ -19,6 +19,13 @@ export default function OverviewPage({
   voiceState,
   voiceLevel = 0,
   voiceLevelRef = null,
+  audioSpectrumRef = null,
+  activeMood = 'neutral',
+  operatingMode = 'personal',
+  onSelectOperatingMode,
+  musicReactiveOn = false,
+  onToggleMusicReactive,
+  onClipScreen,
   sleeping = false,
   predictions = [],
   onExecutePrediction,
@@ -66,6 +73,22 @@ export default function OverviewPage({
             onSelect={onSelectPersonality}
           />
         </div>
+        {onSelectOperatingMode && (
+          <div style={{ marginTop: 7, display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {['personal', 'professional', 'autonomous'].map((mId) => (
+              <button
+                key={mId}
+                type="button"
+                className={`pill-badge mono ${operatingMode === mId ? 'gold' : ''}`}
+                style={{ cursor: 'pointer', fontSize: 9.5, letterSpacing: '0.07em', textTransform: 'uppercase' }}
+                onClick={() => onSelectOperatingMode(mId)}
+                title={`Switch ULTRON to ${mId.toUpperCase()} mode`}
+              >
+                {mId}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div style={{ flex: 1, display: 'grid', placeItems: 'center', minHeight: 0 }}>
@@ -73,6 +96,8 @@ export default function OverviewPage({
           state={voiceState}
           level={voiceLevel}
           levelRef={voiceLevelRef}
+          audioSpectrumRef={audioSpectrumRef}
+          mood={activeMood}
           size={400}
           personalityId={personality?.id || 'sovereign'}
           transitionKey={transitionKey}
@@ -82,6 +107,15 @@ export default function OverviewPage({
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        {activeMood && activeMood !== 'neutral' && (
+          <span
+            className="pill-badge gold mono"
+            style={{ fontSize: 10, letterSpacing: '0.08em', textTransform: 'uppercase' }}
+            title="Neural core palette synced to detected mood"
+          >
+            Mood · {activeMood.replace('_', ' ')}
+          </span>
+        )}
         {Array.isArray(predictions) && predictions.length > 0 && onExecutePrediction && (
           <div
             style={{
@@ -117,7 +151,7 @@ export default function OverviewPage({
         <div style={{ fontSize: 12.5, color: voiceState === 'listening' ? '#C82832' : '#988F82' }}>
           {statusSubtitle}
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
           <button className="btn btn-primary" onClick={onMicClick}>
             <Mic size={14} />
             <span>{voiceState === 'listening' ? 'Listening...' : 'Speak to ULTRON'}</span>
@@ -130,6 +164,26 @@ export default function OverviewPage({
             <button className="btn" onClick={onOpenNeuralSchema}>
               <Network size={14} color="#FFCA64" />
               <span>Neural Schema</span>
+            </button>
+          )}
+          {onToggleMusicReactive && (
+            <button
+              className={`btn ${musicReactiveOn ? 'btn-primary' : ''}`}
+              onClick={onToggleMusicReactive}
+              title="Sync ULTRON's neural core to live audio spectrum"
+            >
+              <AudioLines size={14} color={musicReactiveOn ? '#060609' : '#FFCA64'} />
+              <span>{musicReactiveOn ? 'Music Live' : 'Music Reactive'}</span>
+            </button>
+          )}
+          {onClipScreen && (
+            <button
+              className="btn"
+              onClick={onClipScreen}
+              title="Clip Screen to Notes & Flashcards (Ctrl+Shift+U)"
+            >
+              <Camera size={14} color="#FFCA64" />
+              <span>Clip Screen (Ctrl+Shift+U)</span>
             </button>
           )}
         </div>

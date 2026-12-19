@@ -7,10 +7,21 @@ const PALETTES = {
   sentinel: { gold: [224, 159, 62], bright: [255, 236, 190], red: [184, 38, 48] },
 };
 
+const MOOD_PALETTES = {
+  stressed: { gold: [255, 130, 68], bright: [255, 224, 198], red: [232, 62, 72] },
+  tired: { gold: [184, 152, 112], bright: [232, 214, 186], red: [138, 92, 118] },
+  late_night: { gold: [136, 168, 224], bright: [212, 228, 255], red: [92, 118, 188] },
+  excited: { gold: [255, 206, 62], bright: [255, 250, 208], red: [255, 116, 48] },
+  playful: { gold: [255, 178, 92], bright: [255, 240, 204], red: [238, 92, 132] },
+  focused: { gold: [224, 188, 108], bright: [248, 236, 206], red: [180, 112, 64] },
+};
+
 export default function AICore({
   state = 'idle',
   level = 0,
   levelRef: externalLevelRef = null,
+  audioSpectrumRef = null,
+  mood = 'neutral',
   size = 265,
   personalityId = 'sovereign',
   transitionKey = 0,
@@ -20,7 +31,7 @@ export default function AICore({
   const canvasRef = useRef(null);
   const stateRef = useRef(state);
   const internalLevelRef = useRef(level);
-  const paletteRef = useRef(PALETTES[personalityId] || PALETTES.sovereign);
+  const paletteRef = useRef(MOOD_PALETTES[mood] || PALETTES[personalityId] || PALETTES.sovereign);
   const cascadeRef = useRef(0);
   const pausedRef = useRef(paused);
 
@@ -33,8 +44,8 @@ export default function AICore({
   }, [level]);
 
   useEffect(() => {
-    paletteRef.current = PALETTES[personalityId] || PALETTES.sovereign;
-  }, [personalityId]);
+    paletteRef.current = MOOD_PALETTES[mood] || PALETTES[personalityId] || PALETTES.sovereign;
+  }, [personalityId, mood]);
 
   useEffect(() => {
     if (transitionKey > 0) {
@@ -153,6 +164,11 @@ export default function AICore({
     let tick = 0;
     let smoothLevel = 0;
     let smoothActivity = 1.0;
+    let smoothBass = 0;
+    let smoothMid = 0;
+    let smoothTreble = 0;
+    let beatCooldown = 0;
+    const smoothBands = new Float32Array(12);
     let rafId;
 
     const projectInto = (nx, ny, nz, cx, cy, scaleRadius, cosY, sinY, cosX, sinX, out) => {
@@ -183,11 +199,40 @@ export default function AICore({
       }
       tick += 0.016;
       const st = stateRef.current;
-      const rawLvl = externalLevelRef ? externalLevelRef.current : internalLevelRef.current;
+      const spec = audioSpectrumRef ? audioSpectrumRef.current : null;
+      const musicActive = Boolean(spec && spec.active);
+      const voiceRawLvl = externalLevelRef ? externalLevelRef.current : internalLevelRef.current;
+      const musicLvl = musicActive ? Number(spec.level || 0) : 0;
+      const rawLvl = Math.max(voiceRawLvl, musicLvl);
       smoothLevel += (rawLvl - smoothLevel) * 0.16;
 
+      if (musicActive) {
+        smoothBass += (Number(spec.bass || 0) - smoothBass) * 0.24;
+        smoothMid += (Number(spec.mid || 0) - smoothMid) * 0.22;
+        smoothTreble += (Number(spec.treble || 0) - smoothTreble) * 0.22;
+        const incomingBands = Array.isArray(spec.bands) ? spec.bands : [];
+        for (let b = 0; b < 12; b += 1) {
+          const target = Math.max(0, Math.min(1, Number(incomingBands[b] || 0)));
+          smoothBands[b] += (target - smoothBands[b]) * 0.26;
+        }
+        if (beatCooldown > 0) beatCooldown -= 1;
+        if (spec.beat && beatCooldown === 0) {
+          beatCooldown = 8;
+          cascadeRef.current = Math.max(cascadeRef.current, 0.58 + smoothBass * 0.35);
+          for (let i = 0; i < 6; i += 1) {
+            spawnImpulse(i % 22, i % 2 === 0);
+          }
+        }
+      } else {
+        smoothBass *= 0.88;
+        smoothMid *= 0.88;
+        smoothTreble *= 0.88;
+        for (let b = 0; b < 12; b += 1) smoothBands[b] *= 0.86;
+      }
+
       const targetActivity =
-        st === 'thinking' ? 1.95 : st === 'listening' ? 1.65 : st === 'speaking' ? 1.8 : 1.0;
+        (st === 'thinking' ? 1.95 : st === 'listening' ? 1.65 : st === 'speaking' ? 1.8 : 1.0)
+        + (musicActive ? smoothMid * 0.85 + smoothBass * 0.65 : 0);
       smoothActivity += (targetActivity - smoothActivity) * 0.1;
 
       const prevCascade = cascadeRef.current;
@@ -199,7 +244,7 @@ export default function AICore({
         }
       }
 
-      rotY += 0.0038 * smoothActivity;
+      rotY += (0.0038 + smoothTreble * 0.0035) * smoothActivity;
       const rotX = Math.sin(tick * 0.45) * 0.22;
       const cosY = Math.cos(rotY);
       const sinY = Math.sin(rotY);
@@ -209,7 +254,7 @@ export default function AICore({
       ctx.clearRect(0, 0, size, size);
       const cx = size / 2;
       const cy = size / 2;
-      const scaleRadius = size * (0.98 + smoothLevel * 0.055 + cascadeRef.current * 0.08);
+      const scaleRadius = size * (0.98 + smoothLevel * 0.055 + smoothBass * 0.075 + cascadeRef.current * 0.08);
 
       for (let i = 0; i < nodes.length; i += 1) {
         const n = nodes[i];
@@ -398,6 +443,40 @@ export default function AICore({
         ctx.fill();
       }
 
+      // 12-band circular harmonic visualizer ring (mirrored into 24 radial bars)
+      let ringEnergy = 0;
+      for (let b = 0; b < 12; b += 1) ringEnergy += smoothBands[b];
+      if (musicActive || ringEnergy > 0.04) {
+        const baseRingR = size * 0.445;
+        const maxBarLen = size * 0.075;
+        const barCount = 24;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = Math.max(2, size * 0.008);
+        for (let i = 0; i < barCount; i += 1) {
+          const bandIdx = i < 12 ? i : 23 - i;
+          const amp = smoothBands[bandIdx];
+          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2 + tick * 0.14;
+          const len = 3 + amp * maxBarLen;
+          const cosA = Math.cos(angle);
+          const sinA = Math.sin(angle);
+          const x1 = cx + cosA * baseRingR;
+          const y1 = cy + sinA * baseRingR;
+          const x2 = cx + cosA * (baseRingR + len);
+          const y2 = cy + sinA * (baseRingR + len);
+          const rgb = bandIdx < 4 ? pal.red : bandIdx < 8 ? pal.gold : pal.bright;
+          ctx.strokeStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${0.24 + amp * 0.7})`;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = `rgba(${pal.gold[0]}, ${pal.gold[1]}, ${pal.gold[2]}, ${0.14 + smoothBass * 0.25})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, baseRingR - 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       ctx.restore();
       rafId = requestAnimationFrame(render);
     };
@@ -414,7 +493,7 @@ export default function AICore({
       document.removeEventListener('visibilitychange', resumeIfActive);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [size, externalLevelRef, paused]);
+  }, [size, externalLevelRef, audioSpectrumRef, paused]);
 
   return (
     <div

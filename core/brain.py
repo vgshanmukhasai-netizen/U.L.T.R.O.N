@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from config.persona import ULTRON_SYSTEM_PROMPT, get_personality
 from config.settings import UltronSettings, get_settings
 from core.events import EventBus, EventType
+from core.humanizer import detect_mood, humanize_reply
 from core.system_intel import format_telemetry_context, get_system_snapshot
 
 if TYPE_CHECKING:
@@ -322,6 +323,8 @@ class UltronBrain:
         self._event_bus = event_bus
         self._memory_manager = memory_manager
         self._tutor_engine = tutor_engine
+        self._personal_kb: Any | None = None
+        self._cognition: Any | None = None
         self._gemini = gemini_provider or GeminiProvider(
             api_key=self._settings.gemini_api_key,
             model_name=self._settings.gemini_model,
@@ -463,6 +466,14 @@ class UltronBrain:
         """Attach or replace the persistent TutorEngine curriculum."""
         self._tutor_engine = tutor_engine
 
+    def set_personal_kb(self, personal_kb: Any | None) -> None:
+        """Attach or replace the PersonalKnowledgeBase used for live RAG context."""
+        self._personal_kb = personal_kb
+
+    def set_cognition_engine(self, cognition: Any | None) -> None:
+        """Attach or replace the HumanCognitionEngine used for 3-mode & 5-memory context."""
+        self._cognition = cognition
+
     def configure_gemini(
         self,
         api_key: str,
@@ -527,7 +538,7 @@ class UltronBrain:
             "error": err or "Could not verify Gemini API key.",
         }
 
-    def _build_system_prompt(self, include_telemetry: bool, include_tools: bool = False) -> str:
+    def _build_system_prompt(self, include_telemetry: bool, include_tools: bool = False, user_query: str = "") -> str:
         personality = self.active_personality
         sections = [ULTRON_SYSTEM_PROMPT, personality["directive"]]
         if include_tools:
@@ -536,6 +547,17 @@ class UltronBrain:
             sections.append(TOOLS_SYSTEM_INSTRUCTIONS)
         if self._tutor_engine is not None:
             sections.append(self._tutor_engine.format_prompt_context(include_tools=include_tools))
+        if self._personal_kb is not None and user_query:
+            kb_ctx = self._personal_kb.format_rag_context(user_query, top_k=3)
+            if kb_ctx:
+                sections.append(kb_ctx)
+        mood_info = detect_mood(user_query) if user_query else None
+        if mood_info is not None:
+            sections.append(mood_info["prompt_guidance"])
+        if self._cognition is not None:
+            cog_ctx = self._cognition.format_prompt_context(user_query=user_query, mood_info=mood_info)
+            if cog_ctx:
+                sections.append(cog_ctx)
         if self._memory_manager is not None:
             memory_ctx = self._memory_manager.store.format_memory_context()
             if memory_ctx:
@@ -598,7 +620,8 @@ class UltronBrain:
         start = time.perf_counter()
         self._emit(EventType.BRAIN_THINKING, {"preference": self._preference})
 
-        system_prompt = self._build_system_prompt(include_telemetry, include_tools=include_tools)
+        mood_info = detect_mood(cleaned)
+        system_prompt = self._build_system_prompt(include_telemetry, include_tools=include_tools, user_query=cleaned)
         pending_messages = [*self.history, *(extra_messages or []), ChatMessage(role="user", content=cleaned)]
 
         order: list[Literal["gemini", "ollama"]] = (
@@ -626,7 +649,8 @@ class UltronBrain:
                 continue
 
             try:
-                reply = provider.generate(pending_messages, system_prompt)
+                raw_reply = provider.generate(pending_messages, system_prompt)
+                reply = humanize_reply(raw_reply, mood=mood_info["mood"])
                 latency_ms = int((time.perf_counter() - start) * 1000)
                 self._warmup_state = "gemini_ready" if provider_name == "gemini" else "ollama_ready"
                 if record_history:

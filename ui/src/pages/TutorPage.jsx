@@ -47,6 +47,28 @@ export default function TutorPage({ backendLive = false }) {
   const [skillTarget, setSkillTarget] = useState('');
   const [skillReply, setSkillReply] = useState('');
 
+  // Personal Q&A Mastery Trainer
+  const [kbEntries, setKbEntries] = useState([]);
+  const [kbSummary, setKbSummary] = useState({ total: 0, categories: {} });
+  const [kbCategory, setKbCategory] = useState('all');
+  const [kbSearch, setKbSearch] = useState('');
+  const [kbTestQuery, setKbTestQuery] = useState('');
+  const [kbTestResult, setKbTestResult] = useState(null);
+  const [kbNewQ, setKbNewQ] = useState('');
+  const [kbNewCat, setKbNewCat] = useState('custom');
+  const [kbNewA, setKbNewA] = useState('');
+
+  const loadKb = useCallback(async (cat = kbCategory, q = kbSearch) => {
+    if (!backendLive) return;
+    try {
+      const data = await apiGet(`/api/tutor/kb?category=${encodeURIComponent(cat)}&q=${encodeURIComponent(q)}`);
+      if (data?.entries) setKbEntries(data.entries);
+      if (data?.summary) setKbSummary(data.summary);
+    } catch {
+      // ignore offline
+    }
+  }, [backendLive, kbCategory, kbSearch]);
+
   const loadStatus = useCallback(async () => {
     if (!backendLive) return;
     try {
@@ -55,7 +77,8 @@ export default function TutorPage({ backendLive = false }) {
     } catch {
       // ignore offline
     }
-  }, [backendLive]);
+    loadKb();
+  }, [backendLive, loadKb]);
 
   useEffect(() => {
     loadStatus();
@@ -158,6 +181,39 @@ export default function TutorPage({ backendLive = false }) {
     if (!backendLive) return;
     const res = await apiDelete(`/api/tutor/skills/${id}`).catch(() => null);
     if (res?.status) setStatus(res.status);
+  };
+
+  const handleTestKb = async (e) => {
+    e.preventDefault();
+    if (!kbTestQuery.trim() || !backendLive) return;
+    const res = await apiPost('/api/tutor/kb/test', { question: kbTestQuery.trim() }).catch(() => null);
+    if (res) setKbTestResult(res);
+  };
+
+  const handleAddKb = async (e) => {
+    e.preventDefault();
+    if (!kbNewQ.trim() || !kbNewA.trim() || !backendLive) return;
+    try {
+      const res = await apiPost('/api/tutor/kb', {
+        question: kbNewQ.trim(),
+        answer: kbNewA.trim(),
+        category: kbNewCat,
+      });
+      if (res?.ok) {
+        setKbNewQ('');
+        setKbNewA('');
+        setFeedback(`Trained Personal Q&A into ULTRON (${res.summary?.total || 0} total entries).`);
+        await loadKb();
+      }
+    } catch (err) {
+      setFeedback(String(err?.message || 'Could not train Q&A'));
+    }
+  };
+
+  const handleDeleteKb = async (id) => {
+    if (!backendLive) return;
+    const res = await apiDelete(`/api/tutor/kb/${id}`).catch(() => null);
+    if (res?.ok) await loadKb();
   };
 
   const audit = status.last_audit;
@@ -517,6 +573,147 @@ export default function TutorPage({ backendLive = false }) {
               </div>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* Personal Probable-Question Mastery Trainer */}
+      <div className="glass-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <Sparkles size={15} color="#FFCA64" />
+            <span style={{ fontSize: 13.5, fontWeight: 700, color: '#F2ECE1' }}>
+              Personal Q&amp;A Mastery Trainer (RAG + Offline Knowledge Base)
+            </span>
+          </div>
+          <span className="pill-badge live mono" style={{ fontSize: 10.5 }}>
+            {kbSummary.total || kbEntries.length} TRAINED Q&amp;A
+          </span>
+        </div>
+
+        <form onSubmit={handleTestKb} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <input
+            className="ultron-input"
+            style={{ flex: 1, minWidth: 220, padding: '7px 10px', fontSize: 12 }}
+            placeholder="Test any probable question (e.g., What is Deadlock? / Explain Shannu's projects)..."
+            value={kbTestQuery}
+            onChange={(e) => setKbTestQuery(e.target.value)}
+          />
+          <button type="submit" className="btn btn-primary" style={{ padding: '7px 12px', fontSize: 12 }}>
+            Test Match
+          </button>
+        </form>
+
+        {kbTestResult && (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 9,
+              background: 'rgba(6, 7, 10, 0.78)',
+              border: '1px solid rgba(255, 202, 100, 0.35)',
+              fontSize: 12,
+            }}
+          >
+            {kbTestResult.best ? (
+              <>
+                <div className="mono" style={{ fontSize: 10.5, color: '#4ADE80', marginBottom: 4 }}>
+                  BEST MATCH ({Math.round((kbTestResult.best.score || 0) * 100)}% confidence · {kbTestResult.best.category}) — {kbTestResult.best.question}
+                </div>
+                <div style={{ color: '#F2ECE1', lineHeight: 1.5 }}>{kbTestResult.best.answer}</div>
+              </>
+            ) : (
+              <div style={{ color: '#988F82' }}>No close Personal KB match yet — Gemini/Ollama will answer or train it below!</div>
+            )}
+          </div>
+        )}
+
+        <form onSubmit={handleAddKb} style={{ display: 'flex', flexDirection: 'column', gap: 7, borderTop: '1px solid rgba(255, 200, 110, 0.12)', paddingTop: 10 }}>
+          <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+            <input
+              className="ultron-input"
+              style={{ flex: 2, minWidth: 200, padding: '6px 10px', fontSize: 12 }}
+              placeholder="Train Question (e.g., What is my target internship role?)"
+              value={kbNewQ}
+              onChange={(e) => setKbNewQ(e.target.value)}
+            />
+            <select
+              className="ultron-input mono"
+              style={{ width: 140, padding: '6px 8px', fontSize: 11.5 }}
+              value={kbNewCat}
+              onChange={(e) => setKbNewCat(e.target.value)}
+            >
+              {['custom', 'human', 'personal', 'projects', 'cse_core', 'ai_cloud_sec', 'ultron_mastery', 'general'].map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <button type="submit" className="btn btn-primary" style={{ padding: '6px 12px', fontSize: 12 }}>
+              <Plus size={12} /> Train Q&amp;A
+            </button>
+          </div>
+          <textarea
+            className="ultron-input"
+            rows={2}
+            style={{ padding: '6px 10px', fontSize: 12 }}
+            placeholder="Verified accurate answer ULTRON should use..."
+            value={kbNewA}
+            onChange={(e) => setKbNewA(e.target.value)}
+          />
+        </form>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+            {['all', 'human', 'personal', 'projects', 'cse_core', 'ai_cloud_sec', 'ultron_mastery', 'general', 'custom'].map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`side-tab-btn mono ${kbCategory === cat ? 'active' : ''}`}
+                onClick={() => setKbCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+          <input
+            className="ultron-input mono"
+            style={{ width: 190, padding: '5px 8px', fontSize: 11 }}
+            placeholder="Filter Q&As..."
+            value={kbSearch}
+            onChange={(e) => setKbSearch(e.target.value)}
+          />
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
+          {kbEntries.map((item) => (
+            <div
+              key={item.id}
+              style={{
+                padding: '8px 10px',
+                borderRadius: 8,
+                background: 'rgba(6, 6, 10, 0.56)',
+                border: '1px solid rgba(255, 198, 100, 0.14)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: '#FFCA64' }}>
+                  [{item.category}] {item.question}
+                </div>
+                <div style={{ fontSize: 11.5, color: '#D6CFC4', marginTop: 3, lineHeight: 1.45 }}>
+                  {item.answer}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 26, height: 26, flexShrink: 0 }}
+                title="Delete Q&A"
+                onClick={() => handleDeleteKb(item.id)}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
         </div>
       </div>
     </div>

@@ -23,6 +23,14 @@ import DeviceTrackerPage from './pages/DeviceTrackerPage.jsx';
 import CommsActivityPage from './pages/CommsActivityPage.jsx';
 import ContinuityHubPage from './pages/ContinuityHubPage.jsx';
 import RemoteDesktopPage from './pages/RemoteDesktopPage.jsx';
+import PortfolioPage from './pages/PortfolioPage.jsx';
+import NotesVaultPage from './pages/NotesVaultPage.jsx';
+import HumanMindPage from './pages/HumanMindPage.jsx';
+import PolyglotMeshPage from './pages/PolyglotMeshPage.tsx';
+import UltronShieldPage from './pages/UltronShieldPage.tsx';
+import CloudCorePage from './pages/CloudCorePage.tsx';
+import CallGuardianPage from './pages/CallGuardianPage.tsx';
+import SelfHealPage from './pages/SelfHealPage.tsx';
 import HistoryPage from './pages/HistoryPage.jsx';
 import AgentsPage from './pages/AgentsPage.jsx';
 import MemoryPage from './pages/MemoryPage.jsx';
@@ -67,6 +75,22 @@ export default function App() {
   const [voiceState, setVoiceState] = useState('idle');
   const [sleeping, setSleeping] = useState(false);
   const voiceLevelRef = useRef(0);
+  const audioSpectrumRef = useRef({
+    active: false,
+    level: 0,
+    bass: 0,
+    mid: 0,
+    treble: 0,
+    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    beat: false,
+  });
+  const [activeMood, setActiveMood] = useState('neutral');
+  const [operatingMode, setOperatingMode] = useState('personal');
+  const [musicReactiveOn, setMusicReactiveOn] = useState(false);
+  const [notesRefreshNonce, setNotesRefreshNonce] = useState(0);
+  const [shieldRefreshNonce, setShieldRefreshNonce] = useState(0);
+  const [cloudRefreshNonce, setCloudRefreshNonce] = useState(0);
+  const [guardianRefreshNonce, setGuardianRefreshNonce] = useState(0);
   const [recognizedText, setRecognizedText] = useState('');
   const [micMuted, setMicMuted] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -81,6 +105,7 @@ export default function App() {
   const [continuitySnapshot, setContinuitySnapshot] = useState(null);
   const [remoteDeskStatus, setRemoteDeskStatus] = useState(null);
   const [iphoneMirrorFrame, setIphoneMirrorFrame] = useState(null);
+  const [devStudioEvent, setDevStudioEvent] = useState(null);
 
   const wsRef = useRef(null);
   const morphTimerRef = useRef(null);
@@ -157,7 +182,70 @@ export default function App() {
 
   useEffect(() => {
     refreshInitial();
+    apiGet('/api/visualizer/status')
+      .then((d) => setMusicReactiveOn(Boolean(d?.active)))
+      .catch(() => {});
+    apiGet('/api/cognition/state')
+      .then((d) => {
+        if (d?.operating_mode) setOperatingMode(d.operating_mode);
+      })
+      .catch(() => {});
   }, [refreshInitial]);
+
+  const handleSelectOperatingMode = useCallback(async (modeId) => {
+    setOperatingMode(modeId);
+    try {
+      const res = await apiPost('/api/cognition/mode', { mode: modeId });
+      if (res?.mode?.id) setOperatingMode(res.mode.id);
+    } catch {
+      // leave optimistic mode label silently if offline
+    }
+  }, []);
+
+  const handleToggleMusicReactive = useCallback(async () => {
+    const next = !musicReactiveOn;
+    try {
+      const res = await apiPost('/api/visualizer/toggle', { enabled: next, source: 'auto' });
+      const active = Boolean(res?.active);
+      setMusicReactiveOn(active);
+      if (!active) {
+        audioSpectrumRef.current = {
+          active: false,
+          level: 0,
+          bass: 0,
+          mid: 0,
+          treble: 0,
+          bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          beat: false,
+        };
+      }
+    } catch {
+      setMusicReactiveOn(false);
+    }
+  }, [musicReactiveOn]);
+
+  const handleClipScreen = useCallback(async (mode = 'auto') => {
+    try {
+      const res = await apiPost('/api/notes/clip-screen', { mode, prompt: '' });
+      if (res?.ok) {
+        setNotesRefreshNonce((n) => n + 1);
+      }
+      setActivePage('notes');
+    } catch {
+      setActivePage('notes');
+    }
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && String(ev.key || '').toLowerCase() === 'u') {
+        ev.preventDefault();
+        handleClipScreen('auto');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleClipScreen]);
 
   useEffect(() => {
     let closed = false;
@@ -180,6 +268,30 @@ export default function App() {
           } else if (payload.type === 'voice_level') {
             const nextLvl = Number(payload.level || 0);
             voiceLevelRef.current = voiceLevelRef.current * 0.65 + nextLvl * 0.35;
+          } else if (payload.type === 'audio_spectrum') {
+            audioSpectrumRef.current = {
+              active: Boolean(payload.active),
+              level: Number(payload.level || 0),
+              bass: Number(payload.bass || 0),
+              mid: Number(payload.mid || 0),
+              treble: Number(payload.treble || 0),
+              bands: Array.isArray(payload.bands) ? payload.bands : [],
+              beat: Boolean(payload.beat),
+            };
+          } else if (payload.type === 'mood_state' && payload.mood) {
+            setActiveMood(payload.mood);
+          } else if (payload.type === 'cognition_update' && payload.state?.operating_mode) {
+            setOperatingMode(payload.state.operating_mode);
+          } else if (payload.type === 'visualizer_status' && payload.status) {
+            setMusicReactiveOn(Boolean(payload.status.active));
+          } else if (payload.type === 'note_clipped') {
+            setNotesRefreshNonce((n) => n + 1);
+          } else if (payload.type === 'shield_update') {
+            setShieldRefreshNonce((n) => n + 1);
+          } else if (payload.type === 'cloud_update') {
+            setCloudRefreshNonce((n) => n + 1);
+          } else if (payload.type === 'guardian_update') {
+            setGuardianRefreshNonce((n) => n + 1);
           } else if (payload.type === 'transcript') {
             setRecognizedText(payload.text || '');
           } else if (payload.type === 'user_message' && payload.message) {
@@ -246,6 +358,13 @@ export default function App() {
             if (payload.status) {
               setRemoteDeskStatus(payload.status);
             }
+          } else if (
+            payload.type === 'devstudio_event' ||
+            payload.type === 'devstudio_file_change' ||
+            payload.type === 'devstudio_launch' ||
+            payload.type === 'devstudio_terminal'
+          ) {
+            setDevStudioEvent({ ...payload, _seq: Date.now() });
           } else if (payload.type === 'power_state') {
             setSleeping(Boolean(payload.sleeping));
           } else if (payload.type === 'activity' && payload.activity) {
@@ -502,6 +621,13 @@ export default function App() {
                   onSelectPersonality={handleSelectPersonality}
                   voiceState={voiceState}
                   voiceLevelRef={voiceLevelRef}
+                  audioSpectrumRef={audioSpectrumRef}
+                  activeMood={activeMood}
+                  operatingMode={operatingMode}
+                  onSelectOperatingMode={handleSelectOperatingMode}
+                  musicReactiveOn={musicReactiveOn}
+                  onToggleMusicReactive={handleToggleMusicReactive}
+                  onClipScreen={() => handleClipScreen('auto')}
                   sleeping={sleeping}
                   predictions={predictions}
                   onExecutePrediction={handleExecutePrediction}
@@ -531,6 +657,23 @@ export default function App() {
                 />
               )}
               {activePage === 'tutor' && <TutorPage backendLive={backendLive} />}
+              {activePage === 'mind' && (
+                <HumanMindPage backendLive={backendLive} onModeChange={setOperatingMode} />
+              )}
+              {activePage === 'polyglot' && <PolyglotMeshPage backendLive={backendLive} />}
+              {activePage === 'shield' && (
+                <UltronShieldPage backendLive={backendLive} refreshNonce={shieldRefreshNonce} />
+              )}
+              {activePage === 'cloud' && (
+                <CloudCorePage backendLive={backendLive} refreshNonce={cloudRefreshNonce} />
+              )}
+              {activePage === 'guardian' && (
+                <CallGuardianPage backendLive={backendLive} refreshNonce={guardianRefreshNonce} />
+              )}
+              {activePage === 'selfheal' && <SelfHealPage backendLive={backendLive} />}
+              {activePage === 'notes' && (
+                <NotesVaultPage backendLive={backendLive} refreshNonce={notesRefreshNonce} />
+              )}
               {activePage === 'tracker' && (
                 <DeviceTrackerPage
                   backendLive={backendLive}
@@ -561,6 +704,7 @@ export default function App() {
                   onIphoneFrameUpdate={setIphoneMirrorFrame}
                 />
               )}
+              {activePage === 'portfolio' && <PortfolioPage backendLive={backendLive} />}
               {activePage === 'history' && (
                 <HistoryPage
                   history={history}
@@ -612,6 +756,8 @@ export default function App() {
               )}
               {activePage === 'coding' && (
                 <CodingPage
+                  backendLive={backendLive}
+                  devStudioEvent={devStudioEvent}
                   messages={messages}
                   onSendCodingTask={(task) => handleSend(task, null, 'coding')}
                 />

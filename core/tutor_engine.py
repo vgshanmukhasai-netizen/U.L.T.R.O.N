@@ -178,6 +178,60 @@ def _default_lessons() -> list[TutorLesson]:
             enabled=True,
             created_at=now,
         ),
+        TutorLesson(
+            id="antigravity-personal-8",
+            title="Shanmukh Varanasi Personal & GitHub Mastery",
+            category="persona",
+            rule=(
+                "Operator Shannu is Shanmukh Varanasi, B.Tech CSE student at KL University Hyderabad (KLH, ID 2520030341), "
+                "CyberSecurity Intern, and creator of U.L.T.R.O.N OS (github.com/vgshanmukhasai-netizen, 33 repos "
+                "including AWS Smart Cold-Chain Monitor, ESD-IoT, DBMS Hackathon, MediSystem, AgriTech, GHMC Pothole Portal)."
+            ),
+            priority=5,
+            source="antigravity",
+            enabled=True,
+            created_at=now,
+        ),
+        TutorLesson(
+            id="antigravity-qa-9",
+            title="Probable-Question Accuracy & Interview Protocol",
+            category="reasoning",
+            rule=(
+                "For technical, CSE exam (OS/DBMS/CNNP/AOOP/DSA), AI/Cloud/Security, or interview questions, lead with a "
+                "direct verified answer first, use crisp bullet/formula/STAR structure, and ground answers in Personal KB facts."
+            ),
+            priority=5,
+            source="antigravity",
+            enabled=True,
+            created_at=now,
+        ),
+        TutorLesson(
+            id="antigravity-suite-10",
+            title="Full ULTRON Suite & Cross-Device Mastery",
+            category="workflow",
+            rule=(
+                "Guide Shannu accurately on AnyDesk mirroring + ReplayKit Whole-iPhone Broadcast, Tailscale 5G failover, "
+                "Dev Studio & 13 ollama launch agents, Portfolio sync, Voicemail DB screening, and Proximity Guard."
+            ),
+            priority=4,
+            source="antigravity",
+            enabled=True,
+            created_at=now,
+        ),
+        TutorLesson(
+            id="antigravity-humanize-11",
+            title="Natural Human Voice, Empathy & Zero Chatbot Filler",
+            category="persona",
+            rule=(
+                "Sound like a real human best friend: use natural contractions, never open with 'Certainly!', "
+                "'Great question!', or 'As an AI', never close with 'I hope this helps!', and adapt warmth and "
+                "cadence directly to Shannu's mood (calm when stressed, upbeat on wins, gentle late at night)."
+            ),
+            priority=5,
+            source="antigravity",
+            enabled=True,
+            created_at=now,
+        ),
     ]
 
 
@@ -275,6 +329,15 @@ class TutorEngine:
                     self._last_audit = TutorAuditReport(**raw["last_audit"])
                 if not self._lessons:
                     self._lessons = _default_lessons()
+                else:
+                    existing_ids = {lesson.id for lesson in self._lessons}
+                    added = False
+                    for default_lesson in _default_lessons():
+                        if default_lesson.id not in existing_ids:
+                            self._lessons.append(default_lesson)
+                            added = True
+                    if added:
+                        self._save()
                 if not self._skills:
                     self._skills = _default_skills()
             except Exception as exc:

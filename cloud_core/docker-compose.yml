@@ -1,0 +1,60 @@
+services:
+  ultron-cloud-core:
+    build: .
+    container_name: ultron-cloud-core
+    restart: unless-stopped
+    ports:
+      - "8800:8800"
+    environment:
+      - ULTRON_CLOUD_SECRET=${ULTRON_CLOUD_SECRET:-change-this-secret-in-production}
+      - VLLM_BASE_URL=${VLLM_BASE_URL:-}
+      - VLLM_MODEL=${VLLM_MODEL:-Qwen/Qwen2.5-14B-Instruct}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - CLOUD_DATABASE_URL=postgresql://ultron:${POSTGRES_PASSWORD:-ultron_dev}@postgres:5432/ultron
+      - QDRANT_URL=http://qdrant:6333
+    volumes:
+      - ultron_cloud_data:/app/data
+    depends_on:
+      - postgres
+      - qdrant
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: ultron-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=ultron
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-ultron_dev}
+      - POSTGRES_DB=ultron
+    volumes:
+      - ultron_pg_data:/var/lib/postgresql/data
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: ultron-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"
+    volumes:
+      - ultron_qdrant_data:/qdrant/storage
+
+  # Optional GPU profile for self-hosted vLLM (run with: docker compose --profile gpu up -d)
+  vllm:
+    image: vllm/vllm-openai:latest
+    container_name: ultron-vllm
+    profiles: ["gpu"]
+    command: --model Qwen/Qwen2.5-14B-Instruct --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  ultron_cloud_data:
+  ultron_pg_data:
+  ultron_qdrant_data:
